@@ -1,0 +1,144 @@
+name: Kira PSX Lite - WWF SmackDown! 2: Know Your Role
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-wwfsmackdown2.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: psx-pack-wwfsmackdown2
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: "WWF SmackDown! 2: Know Your Role"
+      GAME_SLUG: 'wwfsmackdown2'
+      GAME_ASSET: 'WWF.SmackDown.2.-.Know.Your.Role.7z'
+      OUTPUT: 'wwfsmackdown2.ipa'
+      BASE_RUN: '48789771542'
+      BASE_SHA: '3060efc2e8e8a926e349de1f433d7e54aeaa5e0c'
+      MIN_BUILD: '5'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for updated PS1 base (no new Mac build)
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BASE_RUN"
+          test "$(gh api "$run" --jq '.head_sha')" = "$BASE_SHA"
+          for attempt in $(seq 1 180); do
+            build="$(gh api "$run/jobs" --jq '[.jobs[] | select(.name == "build") | .conclusion // "pending"] | first // "pending"')"
+            status="$(gh api "$run" --jq '.status')"
+            echo "Required base build: $build; overall run: $status"
+            if [[ "$build" == success ]]; then exit 0; fi
+            if [[ "$status" == completed ]]; then echo "Required base did not build successfully"; exit 1; fi
+            sleep 20
+          done
+          echo "Timed out waiting for updated base"; exit 1
+      - name: Download and validate updated base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              files=[n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(files)==1, files
+              info=plistlib.loads(z.read(files[0]))
+              version=int(info["CFBundleVersion"])
+              assert version >= int(os.environ["MIN_BUILD"]), f"Outdated base {version}"
+              print("Verified base build",version)
+          PY
+      - name: Download game and merge into IPA
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "https://github.com/jacckop1/Emu4ios/releases/download/zip/$GAME_ASSET" -o "$RUNNER_TEMP/game.archive"
+          python3 -m pip install --disable-pip-version-check py7zr rarfile
+          python3 - <<'PY'
+          import os,pathlib,zipfile,py7zr,rarfile,subprocess,shutil
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          src=root/"game.archive"
+          out=root/"disc";out.mkdir()
+          with src.open("rb") as f: magic=f.read(16)
+          print("Archive signature:",magic.hex(),flush=True)
+          def check(entries):
+              total=0
+              for name,size in entries:
+                  p=pathlib.PurePosixPath(name)
+                  if p.is_absolute() or ".." in p.parts or ":" in name or "\\" in name: raise ValueError("Unsafe member: "+name)
+                  total+=size or 0
+                  print(name,size,flush=True)
+              if total<=0 or total>1024**3: raise ValueError("Invalid unpacked size")
+          if zipfile.is_zipfile(src):
+              with zipfile.ZipFile(src) as z:
+                  check((i.filename,i.file_size) for i in z.infolist())
+                  z.extractall(out)
+          elif py7zr.is_7zfile(src):
+              with py7zr.SevenZipFile(src) as z:
+                  check((i.filename,i.uncompressed) for i in z.list())
+                  z.extractall(path=out)
+          elif rarfile.is_rarfile(src):
+              with rarfile.RarFile(src) as z:
+                  entries=z.infolist()
+                  check((i.filename,i.file_size) for i in entries)
+                  if any(i.is_symlink() for i in entries): raise ValueError("Archive symlink")
+              subprocess.run(["sudo","apt-get","update","-qq"],check=True)
+              subprocess.run(["sudo","apt-get","install","-y","unrar"],check=True)
+              archive=root/"game.rar";src.rename(archive)
+              subprocess.run(["unrar","x","-idq","-o+","-p-",str(archive),str(out)+"/"],check=True)
+          else:
+              raise ValueError("Unsupported archive: "+magic.hex())
+          for p in out.rglob("*"):
+              if p.is_symlink(): raise ValueError("Extracted symlink")
+          PY
+          if find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print -quit | grep -q .; then
+            curl --fail --location --retry 3 https://raw.githubusercontent.com/qeedquan/ecm/a8ec4e6dbdec53c24467f1eaef204c801c3cfb83/unecm.c -o "$RUNNER_TEMP/unecm.c"
+            gcc -O3 -o "$RUNNER_TEMP/unecm" "$RUNNER_TEMP/unecm.c"
+            while IFS= read -r -d '' file; do
+              (ulimit -f 2097152; "$RUNNER_TEMP/unecm" "$file" "${file%.*}")
+              test -s "${file%.*}"
+              rm -- "$file"
+            done < <(find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print0)
+          fi
+          python3 - <<'PY'
+          import os,pathlib,re,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          disc=root/"disc"
+          allowed={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
+          total=0
+          with zipfile.ZipFile(root/"game.zip","w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
+              for p in disc.rglob("*"):
+                  if p.is_symlink(): raise ValueError("Symlink")
+                  if not p.is_file() or p.suffix.lower() not in allowed: continue
+                  if p.suffix.lower()==".cue":
+                      data=p.read_text(encoding="utf-8-sig")
+                      data=re.sub(r'(?im)^(\s*FILE\s+"[^"\r\n]+)\.ecm(")',r'\1\2',data)
+                      p.write_text(data,encoding="utf-8")
+                  total+=p.stat().st_size
+                  if total>1024**3: raise ValueError("Disc exceeds limit")
+                  z.write(p,p.relative_to(disc).as_posix())
+                  print(p.name,p.stat().st_size)
+          assert total>0,"No disc files"
+          PY
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.zip" "dist/$OUTPUT" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          python3 - <<'PY'
+          import os,plistlib,zipfile
+          with zipfile.ZipFile("dist/"+os.environ["OUTPUT"]) as z:
+              p=next(n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist"))
+              info=plistlib.loads(z.read(p))
+              assert info["CFBundleIdentifier"]=="com.ikiraplus-ps1.wwfsmackdown2knowyourrole", info["CFBundleIdentifier"]
+              assert info["CFBundleDisplayName"]==os.environ["GAME_NAME"]
+              assert any(n.endswith("/BundledPSX/pack-id.txt") for n in z.namelist())
+              print(info["CFBundleIdentifier"])
+          PY
+      - name: Publish game to public ipa release
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 packages; sign before installation." || gh release view ipa >/dev/null
+          gh release upload ipa "dist/$OUTPUT" --clobber
