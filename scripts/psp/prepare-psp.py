@@ -42,7 +42,7 @@ p="App/Sources/Views/GameView.swift"
 replace(p,"private static let ps1Skin = ControllerSkin.standard(for: .ps1)","private static let pspSkin = ControllerSkin.standard(for: .psp)",1)
 replace(p,"let skin = Self.ps1Skin","let skin = Self.pspSkin",1)
 replace(p,'@AppStorage("psxOverlayOpacity")','@AppStorage("pspOverlayOpacity")',1)
-replace(p,'@AppStorage("psxOverlayStyle") private var overlayStyle: PSXOverlayStyle = .duckstation','@AppStorage("pspOverlayStyle") private var overlayStyle: PSXOverlayStyle = .ppsspp',1)
+replace(p,'@AppStorage("psxOverlayStyle") private var overlayStyle: PSXOverlayStyle = .duckstation','@AppStorage("pspOverlayStyleV2") private var overlayStyle: PSXOverlayStyle = .provenance',1)
 p="App/Sources/Views/PauseMenuView.swift"
 replace(p,"private static let previewSkin = ControllerSkin.standard(for: .ps1)","private static let previewSkin = ControllerSkin.standard(for: .psp)",1)
 # All visual presets retain distinctive strokes but use PSP-specific naming.
