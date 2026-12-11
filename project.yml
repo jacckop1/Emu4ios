@@ -19,10 +19,6 @@ targets:
       - path: App/Sources
       - path: App/Bridge
       - path: App/Resources
-      - path: App/CoreAssets
-        type: folder
-        buildPhase: resources
-        optional: true
     dependencies:
       - framework: Vendor/Cores/PCSXReARMed.xcframework
         embed: true
