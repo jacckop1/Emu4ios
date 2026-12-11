@@ -83,6 +83,9 @@ struct GameView: View {
     @State private var controllerHidden = false
     @State private var editingLayout = false
 
+    @AppStorage("psxOverlayOpacity") private var overlayOpacity = 0.5
+    @AppStorage("psxOverlayStyle") private var overlayStyle: PSXOverlayStyle = .ppsspp
+
     private static let ps1Skin = ControllerSkin.standard(for: .ps1)
 
     private var theme: Theme { themes.theme(for: library.game(id: session.game.id) ?? session.game) }
@@ -135,7 +138,7 @@ struct GameView: View {
                         press: { input, touch, mask, turbo in session.press(input, touch: touch, mask: mask, turbo: turbo) },
                         direction: { touch, mask in session.updateDirection(touch: touch, mask: mask) },
                         release: { input, touch in session.release(input, touch: touch) },
-                        analog: { input, x, y in session.setStick(input, x: x, y: y) }), dualStroke: true)
+                        analog: { input, x, y in session.setStick(input, x: x, y: y) }), overlayStyle: overlayStyle, overlayOpacity: overlayOpacity)
                 } else {
                     // Always leave a way into the menu.
                     Button { session.openMenu() } label: {
@@ -165,6 +168,7 @@ struct GameView: View {
         .ignoresSafeArea()
         .sheet(isPresented: $session.isMenuOpen, onDismiss: { if !editingLayout { session.closeMenu() } }) {
             PauseMenuView(session: session, theme: theme, controllerHidden: $controllerHidden,
+                          overlayOpacity: $overlayOpacity, overlayStyle: $overlayStyle,
                           onEditLayout: { editingLayout = true }, onQuit: onQuit)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)

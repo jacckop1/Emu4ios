@@ -12,30 +12,61 @@ struct ControllerActions {
     var analog: (ControlInput, Double, Double) -> Void = { _, _, _ in }
 }
 
+// Original vector overlays inspired by classic emulator controllers.
+enum PSXOverlayStyle: String, CaseIterable, Identifiable {
+    case ppsspp, duckstation, retroarch, epsxe, provenance
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .ppsspp: return "PPSSPP"
+        case .duckstation: return "DuckStation"
+        case .retroarch: return "RetroArch"
+        case .epsxe: return "ePSXe"
+        case .provenance: return "Provenance"
+        }
+    }
+    var description: String {
+        switch self {
+        case .ppsspp: return "Separated directional keys · slim round buttons"
+        case .duckstation: return "Rounded directional keys · classic colored symbols"
+        case .retroarch: return "Connected D-pad · rounded-square buttons"
+        case .epsxe: return "Angular directional keys · beveled shoulders"
+        case .provenance: return "Minimal glyphs · clean capsule shoulders"
+        }
+    }
+}
+
 struct ControllerOverlay: UIViewRepresentable {
     var layout: ControllerLayout
     var skin: ControllerSkin
     var actions: ControllerActions
-    var dualStroke: Bool = false
+    var overlayStyle: PSXOverlayStyle? = nil
+    var overlayOpacity: Double = 0.5
 
     func makeUIView(context: Context) -> ControllerTouchView {
         let view = ControllerTouchView()
         view.actions = actions
-        view.dualStroke = dualStroke
+        view.overlayStyle = overlayStyle
+        view.overlayOpacity = overlayOpacity
         view.apply(layout: layout, skin: skin)
         return view
     }
 
     func updateUIView(_ view: ControllerTouchView, context: Context) {
         view.actions = actions
-        view.dualStroke = dualStroke
+        view.overlayStyle = overlayStyle
+        view.overlayOpacity = overlayOpacity
         view.apply(layout: layout, skin: skin)
     }
 }
 
 final class ControllerTouchView: UIView {
     var actions = ControllerActions()
-    var dualStroke = false { didSet { if oldValue != dualStroke { canvas.setNeedsDisplay() } } }
+    var overlayStyle: PSXOverlayStyle? { didSet { if oldValue != overlayStyle { canvas.setNeedsDisplay() } } }
+    // Only the drawing layer fades, never the touch surface or hit targets.
+    var overlayOpacity: Double = 0.5 {
+        didSet { canvas.alpha = overlayStyle == nil ? 1 : CGFloat(min(1, max(0.1, overlayOpacity))) }
+    }
     private(set) var layout = ControllerLayout(screen: NormRect(x: 0, y: 0, w: 1, h: 0.4), buttons: [])
     private var skin: ControllerSkin?
 
@@ -373,8 +404,8 @@ final class ControllerTouchView: UIView {
     private func drawButtons() {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         for spec in layout.buttons where !spec.hidden && !spec.hasImage {
-            if dualStroke {
-                ButtonRenderer.drawDualStroke(spec, in: frame(of: spec), pressedMask: pressed[spec.id], context: ctx)
+            if let overlayStyle {
+                ButtonRenderer.drawPSXOverlay(spec, in: frame(of: spec), pressedMask: pressed[spec.id], style: overlayStyle, context: ctx)
             } else {
                 ButtonRenderer.draw(spec, in: frame(of: spec), pressedMask: pressed[spec.id], context: ctx,
                                     stick: stickOffsets[spec.id] ?? .zero)
@@ -429,67 +460,147 @@ enum ButtonRenderer {
         }
     }
 
-    // Kira PSX Lite: contrast independent of the game image, with no background fill.
-    static func drawDualStroke(_ spec: ButtonSpec, in r: CGRect, pressedMask: UInt32?, context ctx: CGContext) {
-        guard r.width > 8, r.height > 8 else { return }
+    // All five styles are stroke-only vector designs. No button fills or black outlines.
+    static func drawPSXOverlay(_ spec: ButtonSpec, in r: CGRect, pressedMask: UInt32?,
+                               style: PSXOverlayStyle, context ctx: CGContext) {
+        guard r.width > 5, r.height > 5 else { return }
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.setAlpha(1)
-        let active = pressedMask != nil
-        let highlight = UIColor(red: 0.34, green: 0.92, blue: 1, alpha: 1)
-        func outline(_ p: UIBezierPath, active: Bool = false) {
+        let down = pressedMask != nil
+        let white = UIColor.white
+        let pressedColor = UIColor(red: 0.53, green: 0.93, blue: 1, alpha: 1)
+        let unit = min(r.width, r.height)
+        let line = max(0.75, min(2.0, unit * 0.035))
+        func stroke(_ p: UIBezierPath, color: UIColor = .white, width: CGFloat, active: Bool = false) {
             p.lineJoinStyle = .round
             p.lineCapStyle = .round
-            UIColor.black.withAlphaComponent(0.92).setStroke()
-            p.lineWidth = active ? 4.8 : 3.6
-            p.stroke()
-            (active ? highlight : UIColor.white.withAlphaComponent(0.92)).setStroke()
-            p.lineWidth = active ? 2.4 : 1.35
+            (active ? pressedColor : color).setStroke()
+            p.lineWidth = active ? width * 1.35 : width
             p.stroke()
         }
-        func label(_ value: String, color: UIColor, size: CGFloat, rect: CGRect, active: Bool = false) {
+        func rounded(_ rect: CGRect, radius: CGFloat) -> UIBezierPath {
+            UIBezierPath(roundedRect: rect, cornerRadius: radius)
+        }
+        func polygon(_ points: [CGPoint]) -> UIBezierPath {
+            let p = UIBezierPath()
+            guard let first = points.first else { return p }
+            p.move(to: first)
+            for point in points.dropFirst() { p.addLine(to: point) }
+            p.close()
+            return p
+        }
+        func chamfer(_ rect: CGRect, cut: CGFloat) -> UIBezierPath {
+            polygon([
+                CGPoint(x: rect.minX+cut, y: rect.minY), CGPoint(x: rect.maxX-cut, y: rect.minY),
+                CGPoint(x: rect.maxX, y: rect.minY+cut), CGPoint(x: rect.maxX, y: rect.maxY-cut),
+                CGPoint(x: rect.maxX-cut, y: rect.maxY), CGPoint(x: rect.minX+cut, y: rect.maxY),
+                CGPoint(x: rect.minX, y: rect.maxY-cut), CGPoint(x: rect.minX, y: rect.minY+cut)
+            ])
+        }
+        func label(_ value: String, rect: CGRect, size: CGFloat, color: UIColor, active: Bool) {
             guard !value.isEmpty else { return }
-            let font = UIFont.systemFont(ofSize: size, weight: .bold)
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font, .foregroundColor: active ? highlight : color,
-                .strokeColor: UIColor.black, .strokeWidth: -12.0
-            ]
-            let text = NSAttributedString(string: value, attributes: attrs)
+            let font = UIFont.systemFont(ofSize: size, weight: .medium)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: active ? pressedColor : color]
+            let text = NSAttributedString(string: value, attributes: attributes)
             let measured = text.size()
-            text.draw(at: CGPoint(x: rect.midX - measured.width / 2, y: rect.midY - measured.height / 2))
+            text.draw(at: CGPoint(x: rect.midX-measured.width/2, y: rect.midY-measured.height/2))
         }
+        // The D-pad still uses the original single touch region, preserving diagonals.
         if spec.input.isDirectional {
-            let side = min(r.width, r.height) - 5
-            let square = CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side)
+            let side = min(r.width, r.height) * 0.95
             let arm = side / 3
-            let x = square.minX, y = square.minY
-            let points = [(x+arm,y),(x+2*arm,y),(x+2*arm,y+arm),(x+3*arm,y+arm),
-                          (x+3*arm,y+2*arm),(x+2*arm,y+2*arm),(x+2*arm,y+3*arm),
-                          (x+arm,y+3*arm),(x+arm,y+2*arm),(x,y+2*arm),(x,y+arm),(x+arm,y+arm)]
-            let cross = UIBezierPath()
-            for (i, point) in points.enumerated() {
-                let pt = CGPoint(x: point.0, y: point.1)
-                if i == 0 { cross.move(to: pt) } else { cross.addLine(to: pt) }
-            }
-            cross.close()
-            outline(cross, active: (pressedMask ?? 0) != 0)
-            let arms: [(CGRect, UInt32, String)] = [
-                (CGRect(x: x+arm, y: y, width: arm, height: arm), RetroPad.up, "▲"),
-                (CGRect(x: x+arm, y: y+2*arm, width: arm, height: arm), RetroPad.down, "▼"),
-                (CGRect(x: x, y: y+arm, width: arm, height: arm), RetroPad.left, "◀"),
-                (CGRect(x: x+2*arm, y: y+arm, width: arm, height: arm), RetroPad.right, "▶")
+            let x = r.midX - side/2
+            let y = r.midY - side/2
+            let arms: [(CGRect, UInt32, CGFloat)] = [
+                (CGRect(x: x+arm, y: y, width: arm, height: arm), RetroPad.up, 0),
+                (CGRect(x: x+2*arm, y: y+arm, width: arm, height: arm), RetroPad.right, .pi/2),
+                (CGRect(x: x+arm, y: y+2*arm, width: arm, height: arm), RetroPad.down, .pi),
+                (CGRect(x: x, y: y+arm, width: arm, height: arm), RetroPad.left, -.pi/2)
             ]
-            for (rect, bit, glyph) in arms {
-                label(glyph, color: .white, size: max(12, arm * 0.42), rect: rect,
-                      active: (pressedMask ?? 0) & bit != 0)
+            if style == .retroarch {
+                let cross = polygon([
+                    CGPoint(x:x+arm,y:y), CGPoint(x:x+2*arm,y:y), CGPoint(x:x+2*arm,y:y+arm),
+                    CGPoint(x:x+side,y:y+arm), CGPoint(x:x+side,y:y+2*arm), CGPoint(x:x+2*arm,y:y+2*arm),
+                    CGPoint(x:x+2*arm,y:y+side), CGPoint(x:x+arm,y:y+side), CGPoint(x:x+arm,y:y+2*arm),
+                    CGPoint(x:x,y:y+2*arm), CGPoint(x:x,y:y+arm), CGPoint(x:x+arm,y:y+arm)
+                ])
+                stroke(cross, width: line, active: (pressedMask ?? 0) != 0)
             }
-        } else {
-            let inset: CGFloat = 2.5
-            outline(path(for: spec.shape, in: r.insetBy(dx: inset, dy: inset)), active: active)
-            let tint = spec.input.symbolColor?.uiColor ?? UIColor.white
-            let size = min(CGFloat(spec.labelSize) * 1.12, min(r.width, r.height) * 0.62)
-            label(spec.displayLabel, color: tint, size: size, rect: r, active: active)
+            for (rect, bit, angle) in arms {
+                let active = (pressedMask ?? 0) & bit != 0
+                ctx.saveGState()
+                ctx.translateBy(x: rect.midX, y: rect.midY)
+                ctx.rotate(by: angle)
+                let a = arm * 0.44
+                let local = CGRect(x: -a, y: -a, width: a*2, height: a*2)
+                switch style {
+                case .ppsspp:
+                    let key = polygon([CGPoint(x:-a,y:-a), CGPoint(x:a,y:-a), CGPoint(x:a,y:a*0.28),
+                                       CGPoint(x:0,y:a), CGPoint(x:-a,y:a*0.28)])
+                    stroke(key, width: line, active: active)
+                case .duckstation:
+                    stroke(rounded(local, radius: a*0.42), width: line, active: active)
+                case .epsxe:
+                    stroke(chamfer(local, cut: a*0.4), width: line, active: active)
+                case .retroarch, .provenance:
+                    break
+                }
+                let arrow = UIBezierPath()
+                let k = a * (style == .provenance ? 0.72 : 0.46)
+                arrow.move(to: CGPoint(x:-k,y:k*0.25))
+                arrow.addLine(to: CGPoint(x:0,y:-k*0.65))
+                arrow.addLine(to: CGPoint(x:k,y:k*0.25))
+                stroke(arrow, width: line * (style == .provenance ? 1.4 : 1.1), active: active)
+                ctx.restoreGState()
+            }
+            return
         }
+        let face = spec.input == .triangle || spec.input == .circle || spec.input == .cross || spec.input == .square
+        if face {
+            let side = unit * 0.90
+            let rect = CGRect(x:r.midX-side/2,y:r.midY-side/2,width:side,height:side)
+            if style == .retroarch {
+                stroke(rounded(rect, radius: side*0.23), width: line, active: down)
+            } else if style == .epsxe {
+                stroke(chamfer(rect, cut: side*0.25), width: line, active: down)
+            } else if style != .provenance {
+                stroke(UIBezierPath(ovalIn: rect), width: line, active: down)
+            }
+            let g = side * (style == .provenance ? 0.27 : 0.21)
+            let cx = r.midX, cy = r.midY
+            let glyph = UIBezierPath()
+            switch spec.input {
+            case .circle:
+                glyph.append(UIBezierPath(ovalIn: CGRect(x:cx-g,y:cy-g,width:2*g,height:2*g)))
+            case .square:
+                glyph.append(rounded(CGRect(x:cx-g,y:cy-g,width:2*g,height:2*g),radius:g*0.1))
+            case .triangle:
+                glyph.move(to: CGPoint(x:cx,y:cy-g))
+                glyph.addLine(to: CGPoint(x:cx+g,y:cy+g))
+                glyph.addLine(to: CGPoint(x:cx-g,y:cy+g))
+                glyph.close()
+            case .cross:
+                glyph.move(to: CGPoint(x:cx-g,y:cy-g))
+                glyph.addLine(to: CGPoint(x:cx+g,y:cy+g))
+                glyph.move(to: CGPoint(x:cx+g,y:cy-g))
+                glyph.addLine(to: CGPoint(x:cx-g,y:cy+g))
+            default: break
+            }
+            let color = style == .duckstation || style == .epsxe ? (spec.input.symbolColor?.uiColor ?? white) : white
+            stroke(glyph, color: color, width: line*1.5, active: down)
+            return
+        }
+        // Shoulders and utility buttons: compact, uncluttered outlines.
+        let rect = r.insetBy(dx: max(1,r.width*0.05), dy: max(1,r.height*0.09))
+        let radius = rect.height * (style == .provenance || style == .retroarch ? 0.5 : 0.18)
+        if style == .ppsspp || style == .epsxe {
+            stroke(chamfer(rect, cut: rect.height*0.23), width: line, active: down)
+        } else {
+            stroke(rounded(rect, radius: radius), width: line, active: down)
+        }
+        let title = spec.displayLabel
+        let size = min(CGFloat(spec.labelSize), rect.height*0.52, rect.width / CGFloat(max(2,title.count)) * 1.25)
+        label(title, rect: rect, size: max(5,size), color: white, active: down)
     }
 
     /// `scale` shrinks labels and borders for small previews (1 = real size).

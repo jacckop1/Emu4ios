@@ -4,6 +4,8 @@ struct PauseMenuView: View {
     @ObservedObject var session: EmulatorSession
     let theme: Theme
     @Binding var controllerHidden: Bool
+    @Binding var overlayOpacity: Double
+    @Binding var overlayStyle: PSXOverlayStyle
     let onEditLayout: () -> Void
     let onQuit: () -> Void
 
@@ -12,6 +14,7 @@ struct PauseMenuView: View {
     @State private var confirmRestart = false
 
     private var style: AppStyle { theme.style }
+    private static let previewSkin = ControllerSkin.standard(for: .ps1)
 
     var body: some View {
         NavigationStack {
@@ -43,6 +46,45 @@ struct PauseMenuView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                }
+
+                Section("Controller Opacity") {
+                    HStack {
+                        Image(systemName: "circle.lefthalf.filled").foregroundStyle(.secondary)
+                        Slider(value: $overlayOpacity, in: 0.1...1.0, step: 0.05)
+                            .accessibilityLabel("Controller opacity")
+                            .accessibilityValue("\(Int((overlayOpacity * 100).rounded())) percent")
+                        Text("\(Int((overlayOpacity * 100).rounded()))%")
+                            .monospacedDigit()
+                            .frame(minWidth: 48, alignment: .trailing)
+                    }
+                    Button("Reset to 50%") { overlayOpacity = 0.5 }
+                        .font(.subheadline)
+                }
+
+                Section("Controller Style") {
+                    Picker("Button Style", selection: $overlayStyle) {
+                        ForEach(PSXOverlayStyle.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    VStack(alignment: .leading, spacing: 8) {
+                        ZStack {
+                            LinearGradient(colors: [Color(red: 0.18, green: 0.34, blue: 0.46), Color(red: 0.12, green: 0.15, blue: 0.20)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            ControllerOverlay(layout: Self.previewSkin.landscape, skin: Self.previewSkin,
+                                              actions: ControllerActions(), overlayStyle: overlayStyle,
+                                              overlayOpacity: overlayOpacity)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                        .aspectRatio(2.17, contentMode: .fit)
+                        .frame(maxWidth: 440)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .frame(maxWidth: .infinity)
+                        Text(overlayStyle.description).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
                 }
 
                 Section(theme.label(.screenFilter)) {
