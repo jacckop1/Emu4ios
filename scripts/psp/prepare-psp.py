@@ -84,6 +84,170 @@ assert "ControllerSkin.standard(for: .psp)" in Path("App/Sources/Views/GameView.
 assert "ControllerSkin.standard(for: .psp)" in Path("App/Sources/Views/PauseMenuView.swift").read_text()
 assert "stick: stickOffsets[spec.id] ?? .zero" in Path("App/Sources/Controller/ControllerOverlayView.swift").read_text()
 
+
+# User-approved PPSSPP-inspired reference: a real touch overlay, not a screenshot.
+p="App/Sources/Theme/ControllerLayouts.swift"
+replace(p,"    // MARK: Portrait — screen on top, controls underneath",'''    static func referencePSP() -> ControllerSkin {
+        var skin = standard(for: .psp)
+        var controls: [ButtonSpec] = []
+        func add(_ input: ControlInput, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
+            controls.append(ButtonSpec(input: input, frame: NormRect(x:x,y:y,w:w,h:h)))
+        }
+        add(.l, 0.018, 0.05, 0.148, 0.078)
+        add(.r, 0.834, 0.05, 0.148, 0.078)
+        add(.dpad, 0.027, 0.251, 0.178, 0.310)
+        add(.leftStick, 0.030, 0.645, 0.154, 0.278)
+        add(.triangle, 0.843, 0.503, 0.074, 0.132)
+        add(.square, 0.779, 0.619, 0.074, 0.132)
+        add(.circle, 0.906, 0.619, 0.074, 0.132)
+        add(.cross, 0.843, 0.735, 0.074, 0.132)
+        add(.select, 0.332, 0.862, 0.104, 0.063)
+        add(.menu, 0.466, 0.856, 0.068, 0.075)
+        add(.start, 0.566, 0.862, 0.104, 0.063)
+        skin.landscape = ControllerLayout(screen: skin.landscape.screen, buttons: controls)
+        return skin
+    }
+
+    // MARK: Portrait — screen on top, controls underneath''',1)
+p="App/Sources/Views/GameView.swift"
+replace(p,"private static let pspSkin = ControllerSkin.standard(for: .psp)","private static let pspSkin = ControllerSkin.standard(for: .psp)\n    private static let referenceSkin = ControllerSkin.referencePSP()",1)
+replace(p,"let skin = Self.pspSkin","let skin = overlayStyle == .provenance ? Self.referenceSkin : Self.pspSkin",1)
+p="App/Sources/Views/PauseMenuView.swift"
+replace(p,"private static let previewSkin = ControllerSkin.standard(for: .psp)","private static let previewSkin = ControllerSkin.standard(for: .psp)\n    private static let referencePreview = ControllerSkin.referencePSP()\n    private var selectedPreview: ControllerSkin { overlayStyle == .provenance ? Self.referencePreview : Self.previewSkin }",1)
+replace(p,"ControllerOverlay(layout: Self.previewSkin.landscape, skin: Self.previewSkin,","ControllerOverlay(layout: selectedPreview.landscape, skin: selectedPreview,",1)
+p="App/Sources/Controller/ControllerOverlayView.swift"
+replace(p,'case .provenance: return "PSP Minimal"','case .provenance: return "PPSSPP Glass"',1)
+replace(p,'case .provenance: return "Minimal glyphs · clean capsule shoulders"','case .provenance: return "Translucent classic PSP buttons · large analog · centered Start and Select"',1)
+replace(p,"        guard r.width > 5, r.height > 5 else { return }\n        ctx.saveGState()","        guard r.width > 5, r.height > 5 else { return }\n        if style == .provenance { drawPSPGlass(spec, in: r, pressedMask: pressedMask, context: ctx, stick: stick); return }\n        ctx.saveGState()",1)
+replace(p,"    /// `scale` shrinks labels and borders for small previews (1 = real size).",'''    // Dedicated live vector renderer matching the approved reference.
+    static func drawPSPGlass(_ spec: ButtonSpec, in r: CGRect, pressedMask: UInt32?, context ctx: CGContext, stick: CGPoint) {
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        let unit = min(r.width,r.height)
+        let active = pressedMask != nil
+        let white = UIColor.white
+        func outline(_ p: UIBezierPath, _ width: CGFloat, _ down: Bool = false) {
+            p.lineJoinStyle = .round; p.lineCapStyle = .round
+            white.withAlphaComponent(down ? 1 : 0.94).setStroke()
+            p.lineWidth = width
+            p.stroke()
+        }
+        func glass(_ p: UIBezierPath, _ rect: CGRect, _ down: Bool = false, ring: Bool = false) {
+            ctx.saveGState()
+            p.addClip()
+            let colors = [UIColor.white.withAlphaComponent(down ? 0.68 : (ring ? 0.14 : 0.40)).cgColor,
+                          UIColor(white:0.72,alpha:down ? 0.54 : (ring ? 0.06 : 0.25)).cgColor,
+                          UIColor.white.withAlphaComponent(down ? 0.66 : (ring ? 0.17 : 0.38)).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0,0.5,1]) {
+                ctx.drawLinearGradient(gradient,start:CGPoint(x:rect.midX,y:rect.minY),end:CGPoint(x:rect.midX,y:rect.maxY),options:[])
+            }
+            ctx.restoreGState()
+            outline(p,max(1,unit*0.017),down)
+        }
+        func label(_ text: String, _ rect: CGRect, _ size: CGFloat) {
+            let a = NSAttributedString(string:text,attributes:[.font:UIFont.systemFont(ofSize:size,weight:.medium),.foregroundColor:white])
+            let s=a.size()
+            a.draw(at:CGPoint(x:rect.midX-s.width/2,y:rect.midY-s.height/2))
+        }
+        func triangle(_ cx: CGFloat,_ cy: CGFloat,_ size: CGFloat) -> UIBezierPath {
+            let p=UIBezierPath()
+            p.move(to:CGPoint(x:cx,y:cy-size))
+            p.addLine(to:CGPoint(x:cx+size,y:cy+size*0.72))
+            p.addLine(to:CGPoint(x:cx-size,y:cy+size*0.72));p.close()
+            return p
+        }
+        if spec.input.isDirectional {
+            let u=unit/2
+            let arms:[(CGFloat,UInt32)]=[(0,RetroPad.up),(.pi/2,RetroPad.right),(.pi,RetroPad.down),(-.pi/2,RetroPad.left)]
+            for (angle,bit) in arms {
+                ctx.saveGState()
+                ctx.translateBy(x:r.midX,y:r.midY);ctx.rotate(by:angle)
+                let a=u*0.31,b=u*0.98,c=u*0.42,tip=u*0.12,k=u*0.07
+                let p=UIBezierPath()
+                p.move(to:CGPoint(x:-a+k,y:-b));p.addLine(to:CGPoint(x:a-k,y:-b))
+                p.addQuadCurve(to:CGPoint(x:a,y:-b+k),controlPoint:CGPoint(x:a,y:-b))
+                p.addLine(to:CGPoint(x:a,y:-c));p.addLine(to:CGPoint(x:k,y:-tip-k))
+                p.addQuadCurve(to:CGPoint(x:-k,y:-tip-k),controlPoint:CGPoint(x:0,y:-tip+k*0.3))
+                p.addLine(to:CGPoint(x:-a,y:-c));p.addLine(to:CGPoint(x:-a,y:-b+k))
+                p.addQuadCurve(to:CGPoint(x:-a+k,y:-b),controlPoint:CGPoint(x:-a,y:-b));p.close()
+                let down=(pressedMask ?? 0)&bit != 0
+                glass(p,p.bounds,down)
+                outline(triangle(0,-u*0.69,u*0.12),max(1.5,u*0.028),down)
+                ctx.restoreGState()
+            }
+            return
+        }
+        if spec.input.isStick {
+            let radius=unit*0.48
+            let outer=CGRect(x:r.midX-radius,y:r.midY-radius,width:radius*2,height:radius*2)
+            glass(UIBezierPath(ovalIn:outer),outer,active,ring:true)
+            let knob=radius*0.60
+            let x=r.midX+stick.x*radius*0.36,y=r.midY+stick.y*radius*0.36
+            let inner=CGRect(x:x-knob,y:y-knob,width:knob*2,height:knob*2)
+            glass(UIBezierPath(ovalIn:inner),inner,active)
+            return
+        }
+        if [.triangle,.square,.circle,.cross].contains(spec.input) {
+            let side=unit*0.96
+            let b=CGRect(x:r.midX-side/2,y:r.midY-side/2,width:side,height:side)
+            glass(UIBezierPath(ovalIn:b),b,active)
+            let g=side*0.23,x=r.midX,y=r.midY
+            let p=UIBezierPath()
+            switch spec.input {
+            case .triangle: p.append(triangle(x,y,g*1.12))
+            case .square: p.append(UIBezierPath(rect:CGRect(x:x-g,y:y-g,width:g*2,height:g*2)))
+            case .circle: p.append(UIBezierPath(ovalIn:CGRect(x:x-g,y:y-g,width:g*2,height:g*2)))
+            case .cross:
+                p.move(to:CGPoint(x:x-g,y:y-g));p.addLine(to:CGPoint(x:x+g,y:y+g))
+                p.move(to:CGPoint(x:x+g,y:y-g));p.addLine(to:CGPoint(x:x-g,y:y+g))
+            default: break
+            }
+            outline(p,max(2,side*0.05),active)
+            return
+        }
+        let b=r.insetBy(dx:1,dy:1)
+        if spec.input == .l || spec.input == .r {
+            let p=UIBezierPath()
+            let w=b.width,h=b.height
+            ctx.saveGState()
+            ctx.translateBy(x:spec.input == .r ? b.maxX : b.minX,y:b.minY)
+            if spec.input == .r { ctx.scaleBy(x:-1,y:1) }
+            p.move(to:CGPoint(x:0,y:h*0.90))
+            p.addQuadCurve(to:CGPoint(x:w*0.30,y:0),controlPoint:CGPoint(x:w*0.10,y:0))
+            p.addLine(to:CGPoint(x:w*0.94,y:0))
+            p.addQuadCurve(to:CGPoint(x:w,y:h*0.17),controlPoint:CGPoint(x:w,y:0))
+            p.addLine(to:CGPoint(x:w,y:h*0.83))
+            p.addQuadCurve(to:CGPoint(x:w*0.94,y:h),controlPoint:CGPoint(x:w,y:h))
+            p.addLine(to:CGPoint(x:w*0.02,y:h))
+            p.addQuadCurve(to:CGPoint(x:0,y:h*0.90),controlPoint:CGPoint(x:-w*0.01,y:h))
+            p.close()
+            glass(p,CGRect(x:0,y:0,width:w,height:h),active)
+            ctx.restoreGState()
+            label(spec.input == .l ? "L" : "R",b,b.height*0.70)
+            return
+        }
+        glass(UIBezierPath(roundedRect:b,cornerRadius:b.height*0.23),b,active)
+        if spec.input == .menu {
+            let size=b.height*0.25
+            ctx.saveGState();ctx.translateBy(x:b.midX,y:b.midY);ctx.rotate(by:.pi/9)
+            white.setFill()
+            for _ in 0..<4 {
+                let tile=UIBezierPath()
+                tile.move(to:CGPoint(x:-size*0.42,y:-size*1.55))
+                tile.addLine(to:CGPoint(x:size*0.42,y:-size*1.55))
+                tile.addLine(to:CGPoint(x:size*0.64,y:-size*0.43))
+                tile.addLine(to:CGPoint(x:0,y:-size*0.16))
+                tile.addLine(to:CGPoint(x:-size*0.64,y:-size*0.43));tile.close();tile.fill()
+                ctx.rotate(by:.pi/2)
+            }
+            ctx.restoreGState()
+        } else {
+            label(spec.displayLabel,b,min(b.height*0.58,b.width/CGFloat(max(2,spec.displayLabel.count))*1.30))
+        }
+    }
+
+    /// `scale` shrinks labels and borders for small previews (1 = real size).''',1)
+
 # Build device slice only: the released IPA is never used on a simulator.
 p="scripts/build-core.sh"
 replace(p,"  build_cmake sim iphonesimulator\n","",1)
