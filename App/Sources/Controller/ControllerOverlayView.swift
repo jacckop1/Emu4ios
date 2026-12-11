@@ -42,12 +42,14 @@ struct ControllerOverlay: UIViewRepresentable {
     var actions: ControllerActions
     var overlayStyle: PSXOverlayStyle? = nil
     var overlayOpacity: Double = 0.5
+    var avoidUnsafeEdges = false
 
     func makeUIView(context: Context) -> ControllerTouchView {
         let view = ControllerTouchView()
         view.actions = actions
         view.overlayStyle = overlayStyle
         view.overlayOpacity = overlayOpacity
+        view.avoidUnsafeEdges = avoidUnsafeEdges
         view.apply(layout: layout, skin: skin)
         return view
     }
@@ -56,6 +58,7 @@ struct ControllerOverlay: UIViewRepresentable {
         view.actions = actions
         view.overlayStyle = overlayStyle
         view.overlayOpacity = overlayOpacity
+        view.avoidUnsafeEdges = avoidUnsafeEdges
         view.apply(layout: layout, skin: skin)
     }
 }
@@ -67,6 +70,15 @@ final class ControllerTouchView: UIView {
     var overlayOpacity: Double = 0.5 {
         didSet { canvas.alpha = overlayStyle == nil ? 1 : CGFloat(min(1, max(0.1, overlayOpacity))) }
     }
+    var avoidUnsafeEdges = false {
+        didSet { if oldValue != avoidUnsafeEdges { setNeedsLayout(); canvas.setNeedsDisplay() } }
+    }
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+        canvas.setNeedsDisplay()
+    }
+
     private(set) var layout = ControllerLayout(screen: NormRect(x: 0, y: 0, w: 1, h: 0.4), buttons: [])
     private var skin: ControllerSkin?
 
@@ -197,7 +209,27 @@ final class ControllerTouchView: UIView {
 
     // MARK: Hit testing
 
-    private func frame(of spec: ButtonSpec) -> CGRect { spec.frame.rect(in: bounds.size) }
+    private func frame(of spec: ButtonSpec) -> CGRect {
+        let rect = spec.frame.rect(in: bounds.size)
+        guard avoidUnsafeEdges, bounds.width > bounds.height, let window else { return rect }
+        // UIKit's live safe area covers the notch / Dynamic Island and home indicator.
+        // Only map control coordinates, never the full-screen game picture.
+        let safe = convert(window.safeAreaLayoutGuide.layoutFrame, from: window).intersection(bounds)
+        guard !safe.isNull, safe.width > bounds.width * 0.65, safe.height > bounds.height * 0.65 else { return rect }
+        let left = max(0, safe.minX - bounds.minX)
+        let right = max(0, bounds.maxX - safe.maxX)
+        let top = max(0, safe.minY - bounds.minY)
+        let bottom = max(0, bounds.maxY - safe.maxY)
+        // Preserve control sizes whenever possible; move clusters inward as a unit.
+        let isLeft = rect.midX < bounds.midX - bounds.width * 0.15
+        let isRight = rect.midX > bounds.midX + bounds.width * 0.15
+        var dx: CGFloat = isLeft ? left : (isRight ? -right : 0)
+        var dy: CGFloat = 0
+        if rect.minY < safe.minY + 4 { dy = max(top, safe.minY + 4 - rect.minY) }
+        if rect.maxY > safe.maxY - 5 { dy = -max(bottom, rect.maxY - safe.maxY + 5) }
+        dx = max(safe.minX + 4 - rect.minX, min(dx, safe.maxX - 4 - rect.maxX))
+        return rect.offsetBy(dx: dx, dy: dy)
+    }
 
     private func button(at point: CGPoint) -> ButtonSpec? {
         let visible = layout.buttons.filter { !$0.hidden }

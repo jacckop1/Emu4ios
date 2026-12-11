@@ -66,9 +66,9 @@ final class EmulatorSession: ObservableObject {
     }
 
     /// Stops the game, writes the auto-save, and returns seconds played.
-    func finish() -> (seconds: Double, lastFrame: UIImage?) {
+    func finish(autoSave: Bool = true) -> (seconds: Double, lastFrame: UIImage?) {
         loop.paused = true
-        if game.system.autoSavesState { _ = writeState(slot: Self.autoSlot, announce: false) }
+        if autoSave && game.system.autoSavesState { _ = writeState(slot: Self.autoSlot, announce: false) }
         let image = loop.frame.makeImage().map { UIImage(cgImage: $0) }
         let seconds = loop.activePlaySeconds
         loop.stop()

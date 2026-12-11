@@ -448,7 +448,7 @@ struct AchievementSettingsView: View {
                 Text("Hardcore mode doubles the challenge and counts for the hardcore leaderboards, but turns off rewind, loading save states, cheats and slow motion while a game with achievements is running.")
             }
             Section {
-                Link("Create a free account", destination: URL(string: "https://retroachievements.org/createaccount.php")!)
+                Text("Use an existing RetroAchievements account.").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("RetroAchievements")

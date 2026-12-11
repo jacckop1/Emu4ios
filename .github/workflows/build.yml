@@ -32,6 +32,8 @@ jobs:
         run: |
           ./scripts/build-core.sh pcsx
           test -d Vendor/Cores/PCSXReARMed.xcframework
+      - name: Preserve upstream license in app resources
+        run: cp LICENSE App/Resources/OpenSourceLicense.txt
       - run: xcodegen generate
       - name: Build iOS 17+ device app
         run: |
@@ -56,7 +58,7 @@ jobs:
           gh release view psx-base >/dev/null 2>&1 || gh release create psx-base --target "$GITHUB_SHA" --title "Kira PSX Lite base" --notes "PS1-only unsigned base; no game included." --prerelease
           gh release upload psx-base KiraPSX-Base.ipa --clobber
   package-overlay-test:
-    name: Package Pepsiman overlay test (Ubuntu)
+    name: Package Winning Eleven 2002 (Ubuntu)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -69,10 +71,11 @@ jobs:
           set -euo pipefail
           mkdir -p base dist
           gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
-          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 'https://github.com/jacckop1/Provenance/releases/download/zip/Pepsiman.Japan.zip' -o "$RUNNER_TEMP/game.archive"
-          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" dist/pepsiman-v3.ipa --name Pepsiman --slug pepsiman
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 'https://github.com/jacckop1/Provenance/releases/download/zip/Winning.Eleven.2002.-.European.Deluxe.2002-03.7z' -o "$RUNNER_TEMP/game.archive"
+          python3 -m pip install --disable-pip-version-check py7zr
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" dist/winningeleven2002.ipa --name "Winning Eleven 2002" --slug winningeleven2002
       - name: Publish updated test alongside original
         run: |
           set -euo pipefail
           gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 game packages; sign before installation."
-          gh release upload ipa dist/pepsiman-v3.ipa --clobber
+          gh release upload ipa dist/winningeleven2002.ipa --clobber

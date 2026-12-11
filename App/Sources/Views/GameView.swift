@@ -14,7 +14,7 @@ struct GameContainerView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let session {
-                GameView(session: session) { quit() }
+                GameView(session: session) { autoSave in quit(autoSave: autoSave) }
             } else if failed {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.largeTitle).foregroundStyle(.yellow)
@@ -60,9 +60,9 @@ struct GameContainerView: View {
         .persistentSystemOverlays(.hidden)
     }
 
-    private func quit() {
+    private func quit(autoSave: Bool) {
         guard let session else { router.playing = nil; return }
-        let result = session.finish()
+        let result = session.finish(autoSave: autoSave)
         let accent = themes.theme(for: game).style.accent.hex
         library.recordSession(gameID: game.id, seconds: result.seconds, lastFrame: result.lastFrame, accentHex: accent)
         router.playing = nil
@@ -71,7 +71,7 @@ struct GameContainerView: View {
 
 struct GameView: View {
     @ObservedObject var session: EmulatorSession
-    let onQuit: () -> Void
+    let onQuit: (Bool) -> Void
 
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: GameLibrary
@@ -84,7 +84,7 @@ struct GameView: View {
     @State private var editingLayout = false
 
     @AppStorage("psxOverlayOpacity") private var overlayOpacity = 0.5
-    @AppStorage("psxOverlayStyle") private var overlayStyle: PSXOverlayStyle = .ppsspp
+    @AppStorage("psxOverlayStyle") private var overlayStyle: PSXOverlayStyle = .duckstation
 
     private static let ps1Skin = ControllerSkin.standard(for: .ps1)
 
@@ -138,7 +138,7 @@ struct GameView: View {
                         press: { input, touch, mask, turbo in session.press(input, touch: touch, mask: mask, turbo: turbo) },
                         direction: { touch, mask in session.updateDirection(touch: touch, mask: mask) },
                         release: { input, touch in session.release(input, touch: touch) },
-                        analog: { input, x, y in session.setStick(input, x: x, y: y) }), overlayStyle: overlayStyle, overlayOpacity: overlayOpacity)
+                        analog: { input, x, y in session.setStick(input, x: x, y: y) }), overlayStyle: overlayStyle, overlayOpacity: overlayOpacity, avoidUnsafeEdges: true)
                 } else {
                     // Always leave a way into the menu.
                     Button { session.openMenu() } label: {
@@ -177,6 +177,7 @@ struct GameView: View {
             ThemeLayoutEditorLauncher(themeID: theme.id, system: session.game.system, gameID: session.game.id)
         }
         .onAppear {
+            PSXOrientationDelegate.requestGame(true)
             connectPhysicalInput()
             tv.game = (session.loop.frame, session.game.system, theme.screen)
         }

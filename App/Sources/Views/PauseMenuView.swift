@@ -7,11 +7,15 @@ struct PauseMenuView: View {
     @Binding var overlayOpacity: Double
     @Binding var overlayStyle: PSXOverlayStyle
     let onEditLayout: () -> Void
-    let onQuit: () -> Void
+    let onQuit: (Bool) -> Void
 
     @EnvironmentObject var themes: ThemeStore
     @EnvironmentObject var library: GameLibrary
     @State private var confirmRestart = false
+    @State private var showExitSlots = false
+    @State private var overwriteSlot: Int?
+    @State private var savingAndExiting = false
+    @State private var saveFailure = false
 
     private var style: AppStyle { theme.style }
     private static let previewSkin = ControllerSkin.standard(for: .ps1)
@@ -139,16 +143,45 @@ struct PauseMenuView: View {
 
                 Section {
                     Button { confirmRestart = true } label: { Label(theme.label(.restart), systemImage: "arrow.counterclockwise") }
-                    Button(role: .destructive) {
-                        session.isMenuOpen = false
-                        onQuit()
-                    } label: {
-                        Label(theme.label(.quit), systemImage: "xmark.circle")
-                    }
+
                 }
             }
             .navigationTitle(session.game.title)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("Exit") { onQuit(false) }
+                        .foregroundStyle(.red)
+                        .disabled(savingAndExiting)
+                    Button("Exit & Save") { showExitSlots = true }
+                        .fontWeight(.semibold)
+                        .disabled(savingAndExiting)
+                }
+            }
+            .confirmationDialog("Save and exit — choose a slot", isPresented: $showExitSlots, titleVisibility: .visible) {
+                ForEach(1...9, id: \.self) { slot in
+                    let occupied = session.saveStates.contains { $0.slot == slot }
+                    Button("Slot \(slot) — \(occupied ? "Saved" : "Empty")") {
+                        if occupied { overwriteSlot = slot } else { saveAndExit(slot) }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Overwrite saved slot?", isPresented: Binding(
+                get: { overwriteSlot != nil },
+                set: { if !$0 { overwriteSlot = nil } })) {
+                Button("Overwrite", role: .destructive) {
+                    if let slot = overwriteSlot { saveAndExit(slot) }
+                    overwriteSlot = nil
+                }
+                Button("Cancel", role: .cancel) { overwriteSlot = nil }
+            }
+            .alert("Save failed", isPresented: $saveFailure) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Your game is still open. Try saving again.")
+            }
+            .interactiveDismissDisabled(savingAndExiting)
             .confirmationDialog("Restart the game? Unsaved progress will be lost.", isPresented: $confirmRestart, titleVisibility: .visible) {
                 Button(theme.label(.restart), role: .destructive) { session.restart() }
             }
@@ -166,6 +199,22 @@ struct PauseMenuView: View {
             .animation(.spring(duration: 0.3), value: session.toast)
         }
         .tint(style.accent.color)
+    }
+
+    private func saveAndExit(_ slot: Int) {
+        guard !savingAndExiting else { return }
+        savingAndExiting = true
+        guard session.writeState(slot: slot, announce: false) else {
+            savingAndExiting = false
+            saveFailure = true
+            return
+        }
+        session.showToast("Done")
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(850))
+            // The selected slot is already written; do not overwrite it or create an extra auto-state.
+            onQuit(false)
+        }
     }
 }
 

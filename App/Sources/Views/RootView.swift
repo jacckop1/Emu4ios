@@ -20,8 +20,12 @@ struct RootView: View {
         .onAppear { router.selectedTab = .library }
         .tint(theme.style.accent.color)
         .preferredColorScheme(theme.style.darkMode ? .dark : .light)
-        .fullScreenCover(item: $router.playing) { game in
+        .fullScreenCover(item: $router.playing, onDismiss: {
+            PSXOrientationDelegate.requestGame(false)
+            router.selectedTab = .library
+        }) { game in
             GameContainerView(game: game)
+                .onAppear { PSXOrientationDelegate.requestGame(true) }
         }
         .sheet(item: $router.incomingTheme) { incoming in
             ThemeImportSheet(theme: incoming)

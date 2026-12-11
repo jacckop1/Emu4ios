@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 
 @main
 struct Emu4iosApp: App {
+    @UIApplicationDelegateAdaptor(PSXOrientationDelegate.self) private var orientationDelegate
     @StateObject private var library = GameLibrary()
     @StateObject private var themes = ThemeStore()
     @StateObject private var gestures = GestureSettings()
@@ -87,5 +89,30 @@ final class AppRouter: ObservableObject {
     func play(_ game: Game) {
         guard game.system == .ps1, playing == nil else { return }
         playing = game
+    }
+}
+
+@MainActor
+final class PSXOrientationDelegate: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .portrait
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.mask
+    }
+
+    static func requestGame(_ playing: Bool) {
+        mask = playing ? .landscape : .portrait
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive && $0.windows.contains(where: { $0.isKeyWindow }) }) else { return }
+        for window in scene.windows {
+            var controller = window.rootViewController
+            while let current = controller {
+                current.setNeedsUpdateOfSupportedInterfaceOrientations()
+                controller = current.presentedViewController
+            }
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error in
+            NSLog("PSX orientation request: %@", error.localizedDescription)
+        }
     }
 }

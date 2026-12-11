@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Validate authorized PS1 archives and package one disc set into the existing IPA."""
-import argparse, hashlib, pathlib, plistlib, re, shutil, tempfile, zipfile
+import argparse, hashlib, pathlib, plistlib, re, shutil, tempfile, zipfile, unicodedata
 from pathlib import Path, PurePosixPath
 
 ALLOWED={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
@@ -92,7 +92,11 @@ def main():
             if len(infos)!=1: raise ValueError("Invalid base IPA")
             info=infos[0]; app=info.rsplit("/",1)[0]
             plist=plistlib.loads(z.read(info))
-            plist["CFBundleIdentifier"]="net.ikiraplus.psxlite."+a.slug
+            bundle_name = re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", a.name).encode("ascii", "ignore").decode().lower())
+            if not bundle_name or len(bundle_name)>100:
+                raise ValueError("Game name must contain a valid English bundle identifier")
+            plist["CFBundleIdentifier"]="com.ikiraplus-ps1."+bundle_name
+            print("Bundle ID:", plist["CFBundleIdentifier"])
             plist["CFBundleDisplayName"]=a.name
             a.output.parent.mkdir(parents=True,exist_ok=True)
             with zipfile.ZipFile(a.output,"w",allowZip64=True) as out:
