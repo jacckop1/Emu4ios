@@ -10,7 +10,7 @@ permissions:
   contents: write
 concurrency:
   group: psp-pack-fifastreet2
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   package:
     runs-on: ubuntu-24.04
@@ -24,8 +24,8 @@ jobs:
       - name: Wait for PPSSPP Glass controller base
         run: |
           set -euo pipefail
-          run="repos/$GITHUB_REPOSITORY/actions/runs/48858909704"
-          test "$(gh api "$run" --jq .head_sha)" = "5b23531cc3c9ffa791aad9c5b41087d88e61087d"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/48861413174"
+          test "$(gh api "$run" --jq .head_sha)" = "25d733c0d9a2c2fc7eeae8cbc8a64da731bb20e5"
           for attempt in $(seq 1 240); do
             status="$(gh api "$run" --jq .status)"
             if [[ "$status" == completed ]]; then
