@@ -1,0 +1,77 @@
+name: Kira PSX Lite - Crash Bash
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-crashbash.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: psx-pack-crashbash
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: 'Crash Bash'
+      GAME_SLUG: 'crashbash'
+      GAME_ASSET: 'Crash.Bash.Europe.EnFrDeEsIt.zip'
+      OUTPUT: 'crashbash.ipa'
+      BASE_RUN: '48789771542'
+      BASE_SHA: '3060efc2e8e8a926e349de1f433d7e54aeaa5e0c'
+      MIN_BUILD: '5'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for updated PS1 base (no new Mac build)
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BASE_RUN"
+          test "$(gh api "$run" --jq '.head_sha')" = "$BASE_SHA"
+          for attempt in $(seq 1 180); do
+            build="$(gh api "$run/jobs" --jq '[.jobs[] | select(.name == "build") | .conclusion // "pending"] | first // "pending"')"
+            status="$(gh api "$run" --jq '.status')"
+            echo "Required base build: $build; overall run: $status"
+            if [[ "$build" == success ]]; then exit 0; fi
+            if [[ "$status" == completed ]]; then echo "Required base did not build successfully"; exit 1; fi
+            sleep 20
+          done
+          echo "Timed out waiting for updated base"; exit 1
+      - name: Download and validate updated base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              files=[n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(files)==1, files
+              info=plistlib.loads(z.read(files[0]))
+              version=int(info["CFBundleVersion"])
+              assert version >= int(os.environ["MIN_BUILD"]), f"Outdated base {version}"
+              print("Verified base build",version)
+          PY
+      - name: Download game and merge into IPA
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "https://github.com/jacckop1/Provenance/releases/download/zip/$GAME_ASSET" -o "$RUNNER_TEMP/game.archive"
+          python3 -m pip install --disable-pip-version-check py7zr
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" "dist/$OUTPUT" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          python3 - <<'PY'
+          import os,plistlib,zipfile
+          with zipfile.ZipFile("dist/"+os.environ["OUTPUT"]) as z:
+              p=next(n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist"))
+              info=plistlib.loads(z.read(p))
+              assert info["CFBundleIdentifier"]=="com.ikiraplus-ps1."+os.environ["GAME_SLUG"], info["CFBundleIdentifier"]
+              assert any(n.endswith("/BundledPSX/pack-id.txt") for n in z.namelist())
+              print(info["CFBundleIdentifier"])
+          PY
+      - name: Publish game to public ipa release
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 packages; sign before installation." || gh release view ipa >/dev/null
+          gh release upload ipa "dist/$OUTPUT" --clobber
