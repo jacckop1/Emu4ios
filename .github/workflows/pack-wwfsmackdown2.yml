@@ -1,4 +1,4 @@
-name: Kira PSX Lite - WWF SmackDown! 2: Know Your Role
+name: "Kira PSX Lite - WWF SmackDown! 2: Know Your Role"
 on:
   push:
     branches: [main]
