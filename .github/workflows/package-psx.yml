@@ -1,0 +1,47 @@
+name: Kira PSX Lite - Package game (Ubuntu)
+on:
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: HTTPS URL of authorized PS1 ZIP or 7z
+        required: true
+        type: string
+      game_name:
+        description: Name shown on Home Screen
+        required: true
+        type: string
+      game_slug:
+        description: Unique lowercase slug (e.g. my-game)
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_URL: ${{ inputs.game_url }}
+      GAME_NAME: ${{ inputs.game_name }}
+      GAME_SLUG: ${{ inputs.game_slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download reusable base and game
+        run: |
+          set -euo pipefail
+          [[ "$GAME_URL" == https://* ]]
+          [[ "$GAME_SLUG" =~ ^[a-z0-9][a-z0-9-]{0,59}$ ]]
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "$GAME_URL" -o "$RUNNER_TEMP/game.archive"
+      - name: Bundle game without Xcode
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check py7zr
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" "dist/$GAME_SLUG.ipa" --name "$GAME_NAME" --slug "$GAME_SLUG"
+      - name: Publish directly to ipa Release
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 game packages; sign before installing." || gh release view ipa >/dev/null
+          gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
