@@ -1,0 +1,45 @@
+name: Kira PSP Lite - FIFA Street 2
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-psp-fifastreet2.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: psp-pack-fifastreet2
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_URL: 'https://github.com/jacckop1/Emu4ios/releases/download/zip/FIFA.Street.2.USA.zip'
+      GAME_NAME: 'FIFA Street 2'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download PSP base and authorized game
+        run: |
+          set -euo pipefail
+          [[ "$GAME_URL" == https://github.com/jacckop1/Emu4ios/releases/download/zip/* ]]
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 2147483648 "$GAME_URL" -o "$RUNNER_TEMP/game.archive"
+      - name: Package PSP game
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check py7zr rarfile
+          if python3 -c 'import sys;sys.exit(not open(sys.argv[1],"rb").read(7).startswith(b"Rar!"))' "$RUNNER_TEMP/game.archive"; then
+            sudo apt-get update -qq
+            sudo apt-get install -y unrar
+          fi
+          SLUG="$(python3 -c 'import os,re,unicodedata;print(re.sub(r"[^a-z0-9]","",unicodedata.normalize("NFKD",os.environ["GAME_NAME"]).encode("ascii","ignore").decode().lower()))')"
+          [[ "$SLUG" =~ ^[a-z0-9]{1,100}$ ]]
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.archive" "dist/psp-$SLUG.ipa" --name "$GAME_NAME"
+      - name: Publish PSP game without overwriting PS1 files
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned game packages; sign before installation." || gh release view ipa >/dev/null
+          gh release upload ipa dist/*.ipa --clobber
