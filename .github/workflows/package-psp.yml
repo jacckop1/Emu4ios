@@ -1,0 +1,81 @@
+name: Kira PSP Lite - Package game (Ubuntu)
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/package-psp.yml'
+      - 'scripts/psp/package-psp.py'
+  workflow_dispatch:
+    inputs:
+      game_url:
+        description: HTTPS link to your authorized ISO, CSO, ZIP, 7z or RAR in Emu4ios releases/zip
+        required: true
+        type: string
+      game_name:
+        description: Game name only (without region or extension)
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test packaging with synthetic ISO and mock PSP base (not a real game)
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,plistlib,zipfile
+          root=pathlib.Path("test-psp");root.mkdir()
+          app="Payload/Mock.app/"
+          with zipfile.ZipFile(root/"base.ipa","w") as z:
+              z.writestr(app+"Info.plist",plistlib.dumps({"CFBundleIdentifier":"net.ikiraplus.psplite"}))
+              z.writestr(app+"Frameworks/PPSSPP.framework/PPSSPP",b"mock")
+              z.writestr(app+"CoreAssets/PPSSPP/compat.ini",b"mock")
+          data=bytearray(65536);data[32768:32775]=b"\x01CD001\x01";data[40000:40008]=b"PSP_GAME"
+          with zipfile.ZipFile(root/"game.zip","w") as z:z.writestr("Game.iso",data)
+          PY
+          python3 scripts/psp/package-psp.py test-psp/base.ipa test-psp/game.zip test-psp/out.ipa --name "PSP Test"
+          python3 - <<'PY'
+          import plistlib,zipfile
+          with zipfile.ZipFile("test-psp/out.ipa") as z:
+              app="Payload/Mock.app/"
+              assert plistlib.loads(z.read(app+"Info.plist"))["CFBundleIdentifier"]=="com.ikiraplus-psp.psptest"
+              assert app+"BundledPSP/PSP Test.iso" in z.namelist()
+              assert len(z.read(app+"BundledPSP/pack-id.txt"))==64
+          PY
+  package:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_URL: ${{ inputs.game_url }}
+      GAME_NAME: ${{ inputs.game_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download PSP base and authorized game
+        run: |
+          set -euo pipefail
+          [[ "$GAME_URL" == https://github.com/jacckop1/Emu4ios/releases/download/zip/* ]]
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 2147483648 "$GAME_URL" -o "$RUNNER_TEMP/game.archive"
+      - name: Package PSP game
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check py7zr rarfile
+          if python3 -c 'import sys;sys.exit(not open(sys.argv[1],"rb").read(7).startswith(b"Rar!"))' "$RUNNER_TEMP/game.archive"; then
+            sudo apt-get update -qq
+            sudo apt-get install -y unrar
+          fi
+          SLUG="$(python3 -c 'import os,re,unicodedata;print(re.sub(r"[^a-z0-9]","",unicodedata.normalize("NFKD",os.environ["GAME_NAME"]).encode("ascii","ignore").decode().lower()))')"
+          [[ "$SLUG" =~ ^[a-z0-9]{1,100}$ ]]
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.archive" "dist/psp-$SLUG.ipa" --name "$GAME_NAME"
+      - name: Publish PSP game without overwriting PS1 files
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned game packages; sign before installation." || gh release view ipa >/dev/null
+          gh release upload ipa dist/*.ipa --clobber
