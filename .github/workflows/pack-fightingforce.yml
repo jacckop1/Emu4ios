@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   package:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 80
     env:
       GH_TOKEN: ${{ github.token }}
@@ -59,27 +59,44 @@ jobs:
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "https://github.com/jacckop1/Emu4ios/releases/download/zip/$GAME_ASSET" -o "$RUNNER_TEMP/game.archive"
-          sudo apt-get update -qq
-          sudo apt-get install -y unar
-          python3 -m pip install --disable-pip-version-check py7zr rarfile
+          mv "$RUNNER_TEMP/game.archive" "$RUNNER_TEMP/game.rar"
+          if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y p7zip-full
+          fi
+          seven="$(command -v 7zz || command -v 7z)"
+          python3 -m pip install --disable-pip-version-check rarfile
           python3 - <<'PY'
-          import os, pathlib, shutil, zipfile, rarfile
-          root=pathlib.Path(os.environ["RUNNER_TEMP"])
-          allowed={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
-          rarfile.tool_setup(unrar=False, unar=True, bsdtar=False)
-          total=0
-          with rarfile.RarFile(root/"game.archive") as r, zipfile.ZipFile(root/"game.zip","w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
-              for item in r.infolist():
-                  if not item.is_file(): continue
-                  name=item.filename
-                  p=pathlib.PurePosixPath(name)
-                  if p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name: raise ValueError("Unsafe member: "+name)
-                  if p.suffix.lower() not in allowed: continue
+          import os, pathlib, rarfile
+          archive=pathlib.Path(os.environ["RUNNER_TEMP"])/"game.rar"
+          with rarfile.RarFile(archive) as r:
+              entries=r.infolist()
+              total=0
+              for item in entries:
+                  p=pathlib.PurePosixPath(item.filename)
+                  if p.is_absolute() or ".." in p.parts or ":" in item.filename or "\\" in item.filename: raise ValueError("Unsafe member: "+item.filename)
+                  if item.is_symlink(): raise ValueError("Symlink in archive")
                   total+=item.file_size
+                  print(item.filename,item.file_size)
+              assert 0<total<=1024**3, "Invalid unpacked size"
+          PY
+          mkdir -p "$RUNNER_TEMP/disc"
+          "$seven" x -y -o"$RUNNER_TEMP/disc" "$RUNNER_TEMP/game.rar"
+          python3 - <<'PY'
+          import os, pathlib, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          disc=root/"disc"
+          allowed={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
+          total=0
+          with zipfile.ZipFile(root/"game.zip","w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
+              for p in disc.rglob("*"):
+                  if p.is_symlink(): raise ValueError("Symlink in extraction")
+                  if not p.is_file() or p.suffix.lower() not in allowed: continue
+                  total+=p.stat().st_size
                   if total>1024**3: raise ValueError("Unpacked disc files exceed 1 GiB")
-                  with r.open(item) as src, z.open(name,"w",force_zip64=True) as dst:
-                      shutil.copyfileobj(src,dst,1024*1024)
-          assert total>0, "No disc files found"
+                  z.write(p,p.relative_to(disc).as_posix())
+                  print(p.name,p.stat().st_size)
+          assert total>0,"No disc files found"
           PY
           python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.zip" "dist/$OUTPUT" --name "$GAME_NAME" --slug "$GAME_SLUG"
           python3 - <<'PY'
