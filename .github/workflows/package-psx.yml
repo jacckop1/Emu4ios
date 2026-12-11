@@ -1,5 +1,9 @@
 name: Kira PSX Lite - Package game (Ubuntu)
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/package-psx.yml'
   workflow_dispatch:
     inputs:
       game_url:
@@ -22,9 +26,9 @@ jobs:
     timeout-minutes: 25
     env:
       GH_TOKEN: ${{ github.token }}
-      GAME_URL: ${{ inputs.game_url }}
-      GAME_NAME: ${{ inputs.game_name }}
-      GAME_SLUG: ${{ inputs.game_slug }}
+      GAME_URL: ${{ inputs.game_url || 'https://github.com/jacckop1/Provenance/releases/download/zip/Pepsiman.Japan.zip' }}
+      GAME_NAME: ${{ inputs.game_name || 'Pepsiman' }}
+      GAME_SLUG: ${{ inputs.game_slug || 'pepsiman' }}
     steps:
       - uses: actions/checkout@v4
       - name: Download reusable base and game
@@ -40,8 +44,13 @@ jobs:
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check py7zr
           python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" "dist/$GAME_SLUG.ipa" --name "$GAME_NAME" --slug "$GAME_SLUG"
-      - name: Publish directly to ipa Release
+      - name: Save IPA to dedicated draft Release
         run: |
           set -euo pipefail
-          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 game packages; sign before installing." || gh release view ipa >/dev/null
-          gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
+          if gh release view ipa --json isDraft --jq '.isDraft' > draft-state.txt 2>/dev/null; then
+            test "$(cat draft-state.txt)" = true || { echo 'Refusing to upload a private package to a published release'; exit 1; }
+            gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
+          else
+            gh release create ipa "dist/$GAME_SLUG.ipa" --draft --target "$GITHUB_SHA" --title IPA --notes "Private draft for unsigned PS1 test packages; sign before installation."
+          fi
+          gh release view ipa --json isDraft,assets,url
