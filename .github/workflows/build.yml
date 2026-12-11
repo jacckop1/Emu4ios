@@ -55,3 +55,24 @@ jobs:
           set -euo pipefail
           gh release view psx-base >/dev/null 2>&1 || gh release create psx-base --target "$GITHUB_SHA" --title "Kira PSX Lite base" --notes "PS1-only unsigned base; no game included." --prerelease
           gh release upload psx-base KiraPSX-Base.ipa --clobber
+  package-overlay-test:
+    name: Package Pepsiman overlay test (Ubuntu)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download new base and prepare test game
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 'https://github.com/jacckop1/Provenance/releases/download/zip/Pepsiman.Japan.zip' -o "$RUNNER_TEMP/game.archive"
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.archive" dist/pepsiman-v2.ipa --name Pepsiman --slug pepsiman
+      - name: Publish updated test alongside original
+        run: |
+          set -euo pipefail
+          gh release view ipa >/dev/null 2>&1 || gh release create ipa --target "$GITHUB_SHA" --title IPA --notes "Unsigned PS1 game packages; sign before installation."
+          gh release upload ipa dist/pepsiman-v2.ipa --clobber

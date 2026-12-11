@@ -16,22 +16,26 @@ struct ControllerOverlay: UIViewRepresentable {
     var layout: ControllerLayout
     var skin: ControllerSkin
     var actions: ControllerActions
+    var dualStroke: Bool = false
 
     func makeUIView(context: Context) -> ControllerTouchView {
         let view = ControllerTouchView()
         view.actions = actions
+        view.dualStroke = dualStroke
         view.apply(layout: layout, skin: skin)
         return view
     }
 
     func updateUIView(_ view: ControllerTouchView, context: Context) {
         view.actions = actions
+        view.dualStroke = dualStroke
         view.apply(layout: layout, skin: skin)
     }
 }
 
 final class ControllerTouchView: UIView {
     var actions = ControllerActions()
+    var dualStroke = false { didSet { if oldValue != dualStroke { canvas.setNeedsDisplay() } } }
     private(set) var layout = ControllerLayout(screen: NormRect(x: 0, y: 0, w: 1, h: 0.4), buttons: [])
     private var skin: ControllerSkin?
 
@@ -369,8 +373,12 @@ final class ControllerTouchView: UIView {
     private func drawButtons() {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         for spec in layout.buttons where !spec.hidden && !spec.hasImage {
-            ButtonRenderer.draw(spec, in: frame(of: spec), pressedMask: pressed[spec.id], context: ctx,
-                                stick: stickOffsets[spec.id] ?? .zero)
+            if dualStroke {
+                ButtonRenderer.drawDualStroke(spec, in: frame(of: spec), pressedMask: pressed[spec.id], context: ctx)
+            } else {
+                ButtonRenderer.draw(spec, in: frame(of: spec), pressedMask: pressed[spec.id], context: ctx,
+                                    stick: stickOffsets[spec.id] ?? .zero)
+            }
         }
     }
 }
@@ -418,6 +426,69 @@ enum ButtonRenderer {
             }
             p.close()
             return p
+        }
+    }
+
+    // Kira PSX Lite: contrast independent of the game image, with no background fill.
+    static func drawDualStroke(_ spec: ButtonSpec, in r: CGRect, pressedMask: UInt32?, context ctx: CGContext) {
+        guard r.width > 8, r.height > 8 else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setAlpha(1)
+        let active = pressedMask != nil
+        let highlight = UIColor(red: 0.34, green: 0.92, blue: 1, alpha: 1)
+        func outline(_ p: UIBezierPath, active: Bool = false) {
+            p.lineJoinStyle = .round
+            p.lineCapStyle = .round
+            UIColor.black.withAlphaComponent(0.92).setStroke()
+            p.lineWidth = active ? 4.8 : 3.6
+            p.stroke()
+            (active ? highlight : UIColor.white.withAlphaComponent(0.92)).setStroke()
+            p.lineWidth = active ? 2.4 : 1.35
+            p.stroke()
+        }
+        func label(_ value: String, color: UIColor, size: CGFloat, rect: CGRect, active: Bool = false) {
+            guard !value.isEmpty else { return }
+            let font = UIFont.systemFont(ofSize: size, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font, .foregroundColor: active ? highlight : color,
+                .strokeColor: UIColor.black, .strokeWidth: -12.0
+            ]
+            let text = NSAttributedString(string: value, attributes: attrs)
+            let measured = text.size()
+            text.draw(at: CGPoint(x: rect.midX - measured.width / 2, y: rect.midY - measured.height / 2))
+        }
+        if spec.input.isDirectional {
+            let side = min(r.width, r.height) - 5
+            let square = CGRect(x: r.midX - side / 2, y: r.midY - side / 2, width: side, height: side)
+            let arm = side / 3
+            let x = square.minX, y = square.minY
+            let points = [(x+arm,y),(x+2*arm,y),(x+2*arm,y+arm),(x+3*arm,y+arm),
+                          (x+3*arm,y+2*arm),(x+2*arm,y+2*arm),(x+2*arm,y+3*arm),
+                          (x+arm,y+3*arm),(x+arm,y+2*arm),(x,y+2*arm),(x,y+arm),(x+arm,y+arm)]
+            let cross = UIBezierPath()
+            for (i, point) in points.enumerated() {
+                let pt = CGPoint(x: point.0, y: point.1)
+                if i == 0 { cross.move(to: pt) } else { cross.addLine(to: pt) }
+            }
+            cross.close()
+            outline(cross, active: (pressedMask ?? 0) != 0)
+            let arms: [(CGRect, UInt32, String)] = [
+                (CGRect(x: x+arm, y: y, width: arm, height: arm), RetroPad.up, "▲"),
+                (CGRect(x: x+arm, y: y+2*arm, width: arm, height: arm), RetroPad.down, "▼"),
+                (CGRect(x: x, y: y+arm, width: arm, height: arm), RetroPad.left, "◀"),
+                (CGRect(x: x+2*arm, y: y+arm, width: arm, height: arm), RetroPad.right, "▶")
+            ]
+            for (rect, bit, glyph) in arms {
+                label(glyph, color: .white, size: max(12, arm * 0.42), rect: rect,
+                      active: (pressedMask ?? 0) & bit != 0)
+            }
+        } else {
+            let inset: CGFloat = 2.5
+            outline(path(for: spec.shape, in: r.insetBy(dx: inset, dy: inset)), active: active)
+            let tint = spec.input.symbolColor?.uiColor ?? UIColor.white
+            let size = min(CGFloat(spec.labelSize) * 1.12, min(r.width, r.height) * 0.62)
+            label(spec.displayLabel, color: tint, size: size, rect: r, active: active)
         }
     }
 

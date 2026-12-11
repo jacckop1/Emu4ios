@@ -83,12 +83,14 @@ struct GameView: View {
     @State private var controllerHidden = false
     @State private var editingLayout = false
 
+    private static let ps1Skin = ControllerSkin.standard(for: .ps1)
+
     private var theme: Theme { themes.theme(for: library.game(id: session.game.id) ?? session.game) }
 
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
-            let skin = ControllerSkin.standard(for: .ps1).restyled { $0.opacity = 0.25 }
+            let skin = Self.ps1Skin
             let layout = skin.layout(landscape: isLandscape)
             let screenRect = layout.screen.rect(in: geo.size)
             let hideTouch = controllerHidden || (skin.hideWhenControllerConnected && physical.controllerConnected)
@@ -133,7 +135,7 @@ struct GameView: View {
                         press: { input, touch, mask, turbo in session.press(input, touch: touch, mask: mask, turbo: turbo) },
                         direction: { touch, mask in session.updateDirection(touch: touch, mask: mask) },
                         release: { input, touch in session.release(input, touch: touch) },
-                        analog: { input, x, y in session.setStick(input, x: x, y: y) }))
+                        analog: { input, x, y in session.setStick(input, x: x, y: y) }), dualStroke: true)
                 } else {
                     // Always leave a way into the menu.
                     Button { session.openMenu() } label: {

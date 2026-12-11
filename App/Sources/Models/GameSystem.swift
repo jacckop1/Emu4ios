@@ -213,6 +213,8 @@ enum GameSystem: String, Codable, CaseIterable, Identifiable {
     /// What each button is printed as on this system's real controller.
     func label(for input: ControlInput) -> String? {
         switch (self, input) {
+        case (.ps1, .l): return "L1"
+        case (.ps1, .r): return "R1"
         case (.genesis, .y), (.segacd, .y): return "A"
         case (.genesis, .b), (.segacd, .b): return "B"
         case (.genesis, .a), (.segacd, .a): return "C"
@@ -302,7 +304,8 @@ enum GameSystem: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .ps1:
             return ["pcsx_rearmed_bios": "auto", "pcsx_rearmed_show_bios_bootlogo": "disabled",
-                    "pcsx_rearmed_frameskip_type": "disabled", "pcsx_rearmed_drc": "disabled"]
+                    "pcsx_rearmed_frameskip_type": "disabled", "pcsx_rearmed_drc": "disabled",
+                    "pcsx_rearmed_neon_enhancement_enable": "enabled"]
         case .n64:
             return ["mupen64plus-cpucore": "cached_interpreter", "mupen64plus-rdp-plugin": "gliden64",
                     "mupen64plus-rsp-plugin": "hle", "mupen64plus-43screensize": "640x480",
