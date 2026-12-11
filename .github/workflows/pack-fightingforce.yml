@@ -60,11 +60,8 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "https://github.com/jacckop1/Emu4ios/releases/download/zip/$GAME_ASSET" -o "$RUNNER_TEMP/game.archive"
           mv "$RUNNER_TEMP/game.archive" "$RUNNER_TEMP/game.rar"
-          if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y p7zip-full
-          fi
-          seven="$(command -v 7zz || command -v 7z)"
+          sudo apt-get update -qq
+          sudo apt-get install -y unrar
           python3 -m pip install --disable-pip-version-check rarfile
           python3 - <<'PY'
           import os, pathlib, rarfile
@@ -81,7 +78,24 @@ jobs:
               assert 0<total<=1024**3, "Invalid unpacked size"
           PY
           mkdir -p "$RUNNER_TEMP/disc"
-          "$seven" x -y -o"$RUNNER_TEMP/disc" "$RUNNER_TEMP/game.rar"
+          unrar x -idq -o+ -p- "$RUNNER_TEMP/game.rar" "$RUNNER_TEMP/disc/"
+          curl --fail --location --retry 3 https://raw.githubusercontent.com/qeedquan/ecm/a8ec4e6dbdec53c24467f1eaef204c801c3cfb83/unecm.c -o "$RUNNER_TEMP/unecm.c"
+          gcc -O3 -o "$RUNNER_TEMP/unecm" "$RUNNER_TEMP/unecm.c"
+          while IFS= read -r -d '' file; do
+            (ulimit -f 2097152; "$RUNNER_TEMP/unecm" "$file" "${file%.ecm}")
+            test -s "${file%.ecm}"
+            rm -- "$file"
+          done < <(find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print0)
+          python3 - <<'PY'
+          import os,pathlib,re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])/"disc"
+          for cue in root.rglob("*.cue"):
+              data=cue.read_text(encoding="utf-8-sig")
+              data=re.sub(r'(?im)^(\s*FILE\s+"[^"\r\n]+)\.ecm(")',r'\1\2',data)
+              cue.write_text(data,encoding="utf-8")
+          images=list(root.rglob("*.img"))
+          assert images and all(p.stat().st_size%2352==0 for p in images), "Invalid restored disc image"
+          PY
           python3 - <<'PY'
           import os, pathlib, zipfile
           root=pathlib.Path(os.environ["RUNNER_TEMP"])
