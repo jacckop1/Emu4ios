@@ -43,12 +43,11 @@ struct LibraryView: View {
                         } else {
                             gamesView
                         }
-                        comingSoon
                     }
                     .padding()
                 }
             }
-            .navigationTitle(theme.label(.appTitle))
+            .navigationTitle("Games")
             .searchable(text: $search, prompt: theme.label(.search))
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -215,7 +214,7 @@ struct LibraryView: View {
         Menu {
             ForEach(GameSystem.Maker.allCases, id: \.self) { maker in
                 Section(maker.rawValue) {
-                    ForEach(GameSystem.allCases.filter { $0.maker == maker }) { system in
+                    ForEach(GameSystem.available.filter { $0.maker == maker }) { system in
                         Button {
                             library.changeSystem(of: game, to: system)
                         } label: {

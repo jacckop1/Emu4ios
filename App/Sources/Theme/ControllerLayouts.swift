@@ -162,7 +162,7 @@ extension ControllerSkin {
         if fullScreenLandscape(system) {
             // Like a real PSP: the picture fills the whole height and the controls float over it.
             let fh = 1.0, fw = min(1.0, fh * aspect / phoneRatio)
-            screen = NormRect(x: (1 - fw) / 2, y: 0, w: fw, h: fh)
+            screen = system == .ps1 ? NormRect(x: 0, y: 0, w: 1, h: 1) : NormRect(x: (1 - fw) / 2, y: 0, w: fw, h: fh)
         }
         var buttons: [ButtonSpec] = []
 
@@ -218,7 +218,7 @@ extension ControllerSkin {
         buttons.append(pill(.fastForward, NormRect(x: 0.60, y: 0.90, w: 0.07, h: 0.08), size: 13))
         buttons.append(pill(.rewind, NormRect(x: 0.33, y: 0.90, w: 0.07, h: 0.08), size: 13))
         if fullScreenLandscape(system) {
-            for i in buttons.indices { buttons[i].opacity = 0.45 }
+            for i in buttons.indices { buttons[i].opacity = system == .ps1 ? 0.25 : 0.45 }
         }
         return ControllerLayout(screen: screen, buttons: buttons)
     }

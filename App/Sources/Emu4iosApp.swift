@@ -85,7 +85,7 @@ final class AppRouter: ObservableObject {
     }
 
     func play(_ game: Game) {
-        guard playing == nil else { return }
+        guard game.system == .ps1, playing == nil else { return }
         playing = game
     }
 }

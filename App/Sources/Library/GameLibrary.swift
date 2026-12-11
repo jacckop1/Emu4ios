@@ -10,8 +10,42 @@ final class GameLibrary: ObservableObject {
 
     init() {
         load()
+        installBundledPS1()
         scanForNewFiles()
         autoFindArt()
+    }
+
+    // Install a packaged disc only once, before the first library scan.
+    // Preserve the CUE/track filenames and never overwrite existing saves.
+    private func installBundledPS1() {
+        guard let root = Bundle.main.resourceURL?.appendingPathComponent("BundledPSX", isDirectory: true),
+              let raw = try? String(contentsOf: root.appendingPathComponent("pack-id.txt"), encoding: .utf8),
+              let files = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        let key = "KiraPSX.bundle." + token
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let fm = FileManager.default
+        let allowed = Set(["cue", "bin", "chd", "iso", "img", "pbp", "m3u", "ccd", "exe", "sub"])
+        let discFiles = files.filter { allowed.contains($0.pathExtension.lowercased()) }
+        guard !discFiles.isEmpty else { return }
+        do {
+            for source in discFiles {
+                let dest = AppPaths.games.appendingPathComponent(source.lastPathComponent)
+                if !fm.fileExists(atPath: dest.path) { try fm.copyItem(at: source, to: dest) }
+            }
+            let referenced = Self.cueReferencedFiles(in: discFiles)
+            for source in discFiles where !referenced.contains(source.lastPathComponent) &&
+                ["cue", "chd", "iso", "img", "pbp", "m3u", "ccd", "exe", "bin"].contains(source.pathExtension.lowercased()) {
+                if !games.contains(where: { $0.fileName == source.lastPathComponent }) {
+                    add(fileName: source.lastPathComponent, system: .ps1)
+                }
+            }
+            save()
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            lastImportMessage = "Could not prepare the bundled game: " + error.localizedDescription
+        }
     }
 
     // MARK: Cover art
@@ -23,7 +57,7 @@ final class GameLibrary: ObservableObject {
 
     /// Looks up box art for any game that doesn't have it yet (once per game).
     func autoFindArt() {
-        guard CoverArtService.isEnabled else { return }
+        guard CoverArtService.isEnabled, !games.isEmpty else { return }
         for game in games where game.coverFileName == nil && !artAttempted.contains(game.id) {
             findArt(for: game, manual: false)
         }
@@ -159,8 +193,8 @@ final class GameLibrary: ObservableObject {
         }
         let referenced = Self.cueReferencedFiles(in: extracted)
         for file in extracted where !referenced.contains(file.lastPathComponent) {
-            if let system = SystemDetector.detect(file) {
-                add(fileName: file.lastPathComponent, system: system)
+            if SystemDetector.detect(file) == .ps1 {
+                add(fileName: file.lastPathComponent, system: .ps1)
                 added += 1
             } else {
                 needsSystemChoice.append(file.lastPathComponent)
@@ -171,6 +205,7 @@ final class GameLibrary: ObservableObject {
 
     /// The player picked the console for a file we couldn't identify.
     func assignSystem(_ system: GameSystem, to fileName: String) {
+        guard system == .ps1 else { return }
         needsSystemChoice.removeAll { $0 == fileName }
         guard !games.contains(where: { $0.fileName == fileName }) else { return }
         add(fileName: fileName, system: system)
@@ -180,6 +215,7 @@ final class GameLibrary: ObservableObject {
 
     /// Fixes a game that was filed under the wrong console.
     func changeSystem(of game: Game, to system: GameSystem) {
+        guard system == .ps1 else { return }
         guard let i = games.firstIndex(where: { $0.id == game.id }) else { return }
         games[i].system = system
         save()
@@ -196,8 +232,8 @@ final class GameLibrary: ObservableObject {
             let ext = file.pathExtension.lowercased()
             guard GameSystem.allExtensions.contains(ext), !needsSystemChoice.contains(file.lastPathComponent) else { continue }
             if ext == "zip", SystemDetector.detect(file) != .dos { continue } // archives are unpacked on import only
-            if let system = SystemDetector.detect(file) {
-                add(fileName: file.lastPathComponent, system: system)
+            if SystemDetector.detect(file) == .ps1 {
+                add(fileName: file.lastPathComponent, system: .ps1)
                 changed = true
             } else {
                 needsSystemChoice.append(file.lastPathComponent)
@@ -344,7 +380,7 @@ final class GameLibrary: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: AppPaths.libraryFile),
               let decoded = try? JSONDecoder().decode([Game].self, from: data) else { return }
-        games = decoded
+        games = decoded.filter { $0.system == .ps1 }
     }
 
     private func save() {

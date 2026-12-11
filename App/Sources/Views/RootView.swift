@@ -13,16 +13,11 @@ struct RootView: View {
             LibraryView()
                 .tabItem { Label(theme.label(.libraryTitle), systemImage: "square.grid.2x2.fill") }
                 .tag(AppRouter.Tab.library)
-            ThemesView()
-                .tabItem { Label(theme.label(.themesTitle), systemImage: "paintpalette.fill") }
-                .tag(AppRouter.Tab.themes)
-            StatsView()
-                .tabItem { Label(theme.label(.statsTitle), systemImage: "chart.bar.fill") }
-                .tag(AppRouter.Tab.stats)
             SettingsView()
                 .tabItem { Label(theme.label(.settingsTitle), systemImage: "gearshape.fill") }
                 .tag(AppRouter.Tab.settings)
         }
+        .onAppear { router.selectedTab = .library }
         .tint(theme.style.accent.color)
         .preferredColorScheme(theme.style.darkMode ? .dark : .light)
         .fullScreenCover(item: $router.playing) { game in

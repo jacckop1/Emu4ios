@@ -88,7 +88,7 @@ struct GameView: View {
     var body: some View {
         GeometryReader { geo in
             let isLandscape = geo.size.width > geo.size.height
-            let skin = layouts.skin(for: session.game.id) ?? theme.controller(for: session.game.system)
+            let skin = ControllerSkin.standard(for: .ps1).restyled { $0.opacity = 0.25 }
             let layout = skin.layout(landscape: isLandscape)
             let screenRect = layout.screen.rect(in: geo.size)
             let hideTouch = controllerHidden || (skin.hideWhenControllerConnected && physical.controllerConnected)

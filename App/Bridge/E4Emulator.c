@@ -1,3 +1,4 @@
+#ifndef KIRA_PS1_ONLY
 #include "E4Emulator.h"
 
 #include "mgba-defines.h"
@@ -265,3 +266,27 @@ void e4_clear_cheats(E4Emulator* emu) {
 uint8_t e4_peek(E4Emulator* emu, uint32_t address) {
     return (uint8_t) emu->core->busRead8(emu->core, address);
 }
+
+#else
+#include "E4Emulator.h"
+E4Emulator* e4_create(const char* r,const char* s){return NULL;}
+void e4_destroy(E4Emulator* e){}
+E4System e4_system(const E4Emulator* e){return E4SystemUnknown;}
+void e4_video_size(const E4Emulator* e,unsigned* w,unsigned* h){if(w)*w=0;if(h)*h=0;}
+double e4_fps(const E4Emulator* e){return 60;}
+unsigned e4_sample_rate(const E4Emulator* e){return 44100;}
+void e4_title(const E4Emulator* e,char* o,size_t n){if(o&&n)*o=0;}
+void e4_set_buttons(E4Emulator* e,uint32_t b){}
+void e4_run_frame(E4Emulator* e){}
+void e4_reset(E4Emulator* e){}
+const uint32_t* e4_pixels(const E4Emulator* e,size_t* s){if(s)*s=0;return NULL;}
+size_t e4_read_audio(E4Emulator* e,int16_t* o,size_t n){return 0;}
+size_t e4_state_size(E4Emulator* e){return 0;}
+bool e4_save_state(E4Emulator* e,void* b,size_t n,size_t* w,bool s){if(w)*w=0;return false;}
+bool e4_load_state(E4Emulator* e,const void* b,size_t n){return false;}
+bool e4_save_state_file(E4Emulator* e,const char* p){return false;}
+bool e4_load_state_file(E4Emulator* e,const char* p){return false;}
+bool e4_add_cheat(E4Emulator* e,const char* n,const char* c){return false;}
+void e4_clear_cheats(E4Emulator* e){}
+uint8_t e4_peek(E4Emulator* e,uint32_t a){return 0;}
+#endif

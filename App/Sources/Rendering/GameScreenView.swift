@@ -148,6 +148,7 @@ struct StyledGameScreen: View {
     }
 
     fileprivate func fittedSize(in available: CGSize) -> CGSize {
+        if system == .ps1 && available.width > available.height && style.bezel == .none { return available }
         let native = system.screenSize
         let inner = CGSize(width: max(available.width - style.borderWidth * 2, 1),
                            height: max(available.height - style.borderWidth * 2, 1))

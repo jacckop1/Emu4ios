@@ -24,115 +24,19 @@ targets:
         buildPhase: resources
         optional: true
     dependencies:
-      - framework: Vendor/mGBA.xcframework
-        embed: false
       - framework: Vendor/Cores/PCSXReARMed.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/Mesen.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/BSNES.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/ClownMDEmu.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/Gearsystem.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/Mupen64Plus.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MednafenPCE.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/Geargrafx.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MednafenNGP.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MednafenWSwan.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MednafenVB.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MednafenLynx.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/Stella.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/A5200.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/ProSystem.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/VirtualJaguar.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/PokeMini.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/VICE.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/PUAE.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/DOSBoxPure.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/PrBoom.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/MelonDSDS.xcframework
-        embed: true
-        link: false
-        codeSign: true
-      - framework: Vendor/Cores/PPSSPP.xcframework
         embed: true
         link: false
         codeSign: true
       - sdk: libz.tbd
       - sdk: OpenGLES.framework
       - sdk: libc++.tbd
-      - target: Emu4iosWidget
-    entitlements:
-      path: App/Emu4ios.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.fuxkingjosh.emu4ios
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.fuxkingjosh.emu4ios
+        PRODUCT_BUNDLE_IDENTIFIER: net.ikiraplus.psxlite
         SWIFT_OBJC_BRIDGING_HEADER: App/Bridge/Emu4ios-Bridging-Header.h
-        HEADER_SEARCH_PATHS: "$(SRCROOT)/Vendor/mgba-include $(SRCROOT)/App/Bridge $(SRCROOT)/App/Bridge/rcheevos/include"
-        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) RC_CLIENT_SUPPORTS_HASH=1"
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/App/Bridge $(SRCROOT)/App/Bridge/rcheevos/include"
+        GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) RC_CLIENT_SUPPORTS_HASH=1 KIRA_PS1_ONLY=1"
         CLANG_ENABLE_OBJC_ARC: YES
         GCC_C_LANGUAGE_STANDARD: gnu11
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
@@ -146,7 +50,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Emu4ios
+        CFBundleDisplayName: Kira PSX Lite
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
@@ -234,28 +138,3 @@ targets:
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [gba]
-  Emu4iosWidget:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: Widget
-      - path: App/Sources/Shared/WidgetShared.swift
-      - path: App/Sources/Shared/PlayActivity.swift
-    entitlements:
-      path: Widget/Emu4iosWidget.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.fuxkingjosh.emu4ios
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.fuxkingjosh.emu4ios.widget
-        GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: Widget/Info.plist
-    info:
-      path: Widget/Info.plist
-      properties:
-        CFBundleDisplayName: Emu4ios
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension

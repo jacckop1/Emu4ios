@@ -427,7 +427,7 @@ enum GameSystem: String, Codable, CaseIterable, Identifiable {
     /// Disc track files that belong to a .cue sheet aren't games on their own.
     static let companionExtensions: Set<String> = ["bin", "sub", "img", "wav", "ape", "flac", "ogg", "mp3"]
 
-    static var allExtensions: [String] { Array(Set(allCases.flatMap(\.fileExtensions)).union(sharedExtensions)) }
+    static var allExtensions: [String] { ["cue", "bin", "chd", "iso", "img", "pbp", "m3u", "ccd", "exe", "zip"] }
 
     /// Heavy or not-yet-polished systems, hidden unless Settings → Consoles → Experimental Consoles is on.
     var isExperimental: Bool { [.psp, .n64, .jaguar, .c64, .amiga, .dos, .doom].contains(self) }
@@ -435,12 +435,12 @@ enum GameSystem: String, Codable, CaseIterable, Identifiable {
     static var showExperimental: Bool { UserDefaults.standard.bool(forKey: "showExperimentalConsoles") }
 
     /// Shown and playable right now: the core is in this build, and it isn't a hidden experimental one.
-    var isEnabled: Bool { isAvailable && (!isExperimental || Self.showExperimental) }
+    var isEnabled: Bool { self == .ps1 && isAvailable }
 
     /// Systems you can play (cores that failed to build and hidden experimental ones are left out).
     static var available: [GameSystem] { allCases.filter(\.isEnabled) }
 
-    var isAvailable: Bool { coreFramework.map(CoreRegistry.isAvailable) ?? true }
+    var isAvailable: Bool { self == .ps1 && CoreRegistry.isAvailable("PCSXReARMed") }
 }
 
 /// Which libretro cores are inside the app.

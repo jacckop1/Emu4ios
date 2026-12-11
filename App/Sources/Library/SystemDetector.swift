@@ -8,7 +8,7 @@ enum SystemDetector {
         if let system = GameSystem(fileExtension: ext), !GameSystem.sharedExtensions.contains(ext) { return system }
         switch ext {
         case "cue": return detectCue(url)
-        case "iso", "img": return detectDisc(url, defaultSystem: ext == "iso" ? .psp : .ps1)
+        case "iso", "img": return detectDisc(url, defaultSystem: .ps1)
         case "bin": return detectBin(url)
         case "chd": return detectCHD(url)
         case "pbp": return detectPBP(url)
@@ -22,15 +22,7 @@ enum SystemDetector {
 
     /// Consoles a file with this extension could belong to (for the "which console?" question).
     static func candidates(for fileName: String) -> [GameSystem] {
-        let ext = (fileName as NSString).pathExtension.lowercased()
-        switch ext {
-        case "zip": return [.dos, .nes, .snes, .genesis, .gba, .n64, .atari2600]
-        case "bin": return [.genesis, .ps1, .segacd, .atari2600, .atari5200, .atari7800]
-        case "iso", "chd", "cue", "img": return [.ps1, .psp, .segacd, .pcecd]
-        default:
-            let list = GameSystem.allCases.filter { $0.fileExtensions.contains(ext) }
-            return list.isEmpty ? GameSystem.available : list
-        }
+        return [.ps1]
     }
 
     // MARK: Discs
