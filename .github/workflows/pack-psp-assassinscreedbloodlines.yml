@@ -1,0 +1,64 @@
+name: Kira PSP - Assassin's Creed Bloodlines
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pack-psp-assassinscreedbloodlines.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: psp-assassinscreedbloodlines
+  cancel-in-progress: false
+jobs:
+  package:
+    name: Assassin's Creed Bloodlines (PSP)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_ASSET: 'Assassin.s.Creed_.Bloodlines.zip'
+      GAME_NAME: "Assassin's Creed Bloodlines"
+      OUTPUT: 'psp-assassinscreedbloodlines.ipa'
+      EXPECTED_BUNDLE: 'com.ikiraplus-psp.assassinscreedbloodlines'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and inspect latest PSP base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          unzip -tq base/KiraPSP-Base.ipa
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("base/KiraPSP-Base.ipa") as z:
+              names=z.namelist()
+              assert any(n.endswith("/Frameworks/PPSSPP.framework/PPSSPP") for n in names), "Not PSP base"
+          PY
+      - name: Download and verify original PSP archive
+        run: |
+          set -euo pipefail
+          gh release download zip --pattern "$GAME_ASSET" --output "$RUNNER_TEMP/game.zip"
+          test -s "$RUNNER_TEMP/game.zip"
+          expected="$(gh release view zip --json assets | jq -er --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
+          test "$(stat -c %s "$RUNNER_TEMP/game.zip")" = "$expected"
+          unzip -tq "$RUNNER_TEMP/game.zip"
+      - name: Package and validate PSP IPA and Bundle ID
+        run: |
+          set -euo pipefail
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.zip" "dist/$OUTPUT" --name "$GAME_NAME"
+          unzip -tq "dist/$OUTPUT"
+          python3 - <<'PY'
+          import os,plistlib,zipfile
+          with zipfile.ZipFile("dist/"+os.environ["OUTPUT"]) as z:
+              infos=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              assert len(infos)==1
+              info=plistlib.loads(z.read(infos[0]))
+              assert info["CFBundleIdentifier"]==os.environ["EXPECTED_BUNDLE"],info["CFBundleIdentifier"]
+              assert any("/BundledPSP/" in n and n.lower().endswith((".iso",".cso")) for n in z.namelist())
+              print("Verified PSP bundle:",info["CFBundleIdentifier"])
+          PY
+      - name: Upload to IPA release and verify
+        run: |
+          set -euo pipefail
+          gh release upload ipa "dist/$OUTPUT" --clobber
+          gh release view ipa --json assets | jq -e --arg n "$OUTPUT" '.assets[]|select(.name==$n and .size>0)|{name,size,url,updatedAt}'
