@@ -1,0 +1,175 @@
+name: Kira PS1 - Spider-Man
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pack-ps1-spiderman.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ps1-spiderman
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }} (PS1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        game:
+          - name: 'Spider-Man'
+            slug: spiderman
+            bundle: com.ikiraplus-ps1.spiderman
+            archive: Spider-Man.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Spiderman%20%28U%29%20%5BSLUS-00875%5D.rar'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_SLUG: ${{ matrix.game.slug }}
+      GAME_URL: ${{ matrix.game.url }}
+      GAME_ARCHIVE: ${{ matrix.game.archive }}
+      EXPECTED_BUNDLE: ${{ matrix.game.bundle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download latest reusable PS1 base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          unzip -tq base/KiraPSX-Base.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              assert int(plistlib.loads(z.read(p[0]))["CFBundleVersion"]) >= 5
+          PY
+      - name: Download authorized archive
+        run: |
+          set -euo pipefail
+          args=(--fail --location --globoff --retry 3 --connect-timeout 30 --max-time 1800 --proto '=https' --proto-redir '=https' --max-filesize 2147483648)
+          curl "${args[@]}" "$GAME_URL" -o "$RUNNER_TEMP/game.archive"
+          test -s "$RUNNER_TEMP/game.archive"
+          sha256sum "$RUNNER_TEMP/game.archive"
+          python3 -m pip install --disable-pip-version-check py7zr rarfile
+      - name: Extract RAR or 7z, decode ECM if needed, normalize ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,pathlib,zipfile,py7zr,rarfile,subprocess,stat
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          source=root/"game.archive"
+          out=root/"disc";out.mkdir()
+          queue=[(source,0)]
+          counter=0
+          total=0
+          limit=3*1024**3
+          def check(entries):
+              global total
+              for name,size in entries:
+                  p=pathlib.PurePosixPath(name)
+                  if p.is_absolute() or ".." in p.parts or ":" in name or "\\" in name: raise ValueError("Unsafe member: "+name)
+                  total+=size or 0
+                  if total>limit: raise ValueError("Unpacked size exceeds safety limit")
+                  print(name,size,flush=True)
+          def kind(p):
+              if zipfile.is_zipfile(p): return "zip"
+              if py7zr.is_7zfile(p): return "7z"
+              if rarfile.is_rarfile(p): return "rar"
+          while queue:
+              src,depth=queue.pop(0)
+              counter+=1
+              if depth>4 or counter>24: raise ValueError("Too many nested archives")
+              dest=out/str(counter);dest.mkdir()
+              typ=kind(src)
+              print("Extracting",src.name,typ,"depth",depth,flush=True)
+              if typ=="zip":
+                  with zipfile.ZipFile(src) as z:
+                      items=z.infolist()
+                      check((i.filename,i.file_size) for i in items)
+                      if any(stat.S_ISLNK(i.external_attr>>16) for i in items): raise ValueError("ZIP symlink")
+                      z.extractall(dest)
+              elif typ=="7z":
+                  with py7zr.SevenZipFile(src) as z:
+                      items=z.list()
+                      check((i.filename,i.uncompressed) for i in items)
+                      if any(getattr(i,"is_symlink",False) for i in items): raise ValueError("7z symlink")
+                      z.extractall(path=dest)
+              elif typ=="rar":
+                  with rarfile.RarFile(src) as z:
+                      items=z.infolist()
+                      check((i.filename,i.file_size) for i in items)
+                      if any(i.is_symlink() for i in items): raise ValueError("RAR symlink")
+                  if not __import__("shutil").which("unrar"):
+                      subprocess.run(["sudo","apt-get","update","-qq"],check=True)
+                      subprocess.run(["sudo","apt-get","install","-y","unrar"],check=True)
+                  subprocess.run(["unrar","x","-idq","-o+","-p-",str(src),str(dest)+"/"],check=True)
+              else: raise ValueError("Unsupported archive "+str(src))
+              for p in dest.rglob("*"):
+                  if p.is_symlink(): raise ValueError("Extracted symlink")
+                  if p.is_file() and p.suffix.lower() in {".zip",".7z",".rar"}:
+                      if not kind(p): raise ValueError("Invalid nested archive "+str(p))
+                      queue.append((p,depth+1))
+          PY
+          if find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print -quit | grep -q .; then
+            curl --fail --location --retry 3 https://raw.githubusercontent.com/qeedquan/ecm/a8ec4e6dbdec53c24467f1eaef204c801c3cfb83/unecm.c -o "$RUNNER_TEMP/unecm.c"
+            gcc -O3 -o "$RUNNER_TEMP/unecm" "$RUNNER_TEMP/unecm.c"
+            while IFS= read -r -d '' file; do
+              (ulimit -f 2097152; "$RUNNER_TEMP/unecm" "$file" "${file%.*}")
+              test -s "${file%.*}"
+              rm -- "$file"
+            done < <(find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print0)
+          fi
+          python3 - <<'PY'
+          import os,pathlib,re,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          disc=root/"disc"
+          allowed={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
+          total=0
+          cues=sorted([p for p in disc.rglob("*") if p.is_file() and p.suffix.lower()==".cue"],key=lambda p:p.as_posix().casefold())
+          sheets=cues or sorted([p for p in disc.rglob("*") if p.is_file() and p.suffix.lower()==".ccd"],key=lambda p:p.as_posix().casefold())
+          if not sheets:
+              sheets=sorted([p for p in disc.rglob("*") if p.suffix.lower() in {".chd",".pbp",".iso",".img"}],key=lambda p:p.as_posix().casefold())
+          if len(sheets)>1 and not list(disc.rglob("*.m3u")):
+              (disc/(os.environ["GAME_SLUG"]+".m3u")).write_text("\n".join(p.name for p in sheets)+"\n",encoding="utf-8")
+              print("Multi-disc playlist:",[p.name for p in sheets])
+          with zipfile.ZipFile(root/os.environ["GAME_ARCHIVE"],"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
+              for p in disc.rglob("*"):
+                  if p.is_symlink(): raise ValueError("Symlink")
+                  if not p.is_file() or p.suffix.lower() not in allowed: continue
+                  if p.suffix.lower()==".cue":
+                      data=p.read_text(encoding="utf-8-sig")
+                      data=re.sub(r'(?im)^(\s*FILE\s+"[^"\r\n]+)\.ecm(")',r'\1\2',data)
+                      p.write_text(data,encoding="utf-8")
+                  total+=p.stat().st_size
+                  if total>2*1024**3: raise ValueError("Disc exceeds limit")
+                  z.write(p,p.relative_to(disc).as_posix())
+                  print(p.name,p.stat().st_size)
+          assert total>0,"No disc files"
+          PY
+          unzip -tq "$RUNNER_TEMP/$GAME_ARCHIVE"
+      - name: Merge disc with PS1 base and validate IPA
+        run: |
+          set -euo pipefail
+          sed 's/^LIMIT=1024\*\*3$/LIMIT=2*1024**3/' scripts/package-psx.py > "$RUNNER_TEMP/package-batch.py"
+          python3 "$RUNNER_TEMP/package-batch.py" base/KiraPSX-Base.ipa "$RUNNER_TEMP/$GAME_ARCHIVE" "dist/$GAME_SLUG.ipa" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile("dist/"+os.environ["GAME_SLUG"]+".ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              info=plistlib.loads(z.read(p[0]))
+              assert info["CFBundleIdentifier"]==os.environ["EXPECTED_BUNDLE"],info
+              assert info["CFBundleDisplayName"]==os.environ["GAME_NAME"]
+              assert any("/BundledPSX/" in n and n.lower().endswith((".cue",".bin",".chd",".iso",".img",".pbp",".ccd",".m3u")) for n in z.namelist())
+              print("Verified",info["CFBundleIdentifier"])
+          PY
+      - name: Upload disc ZIP and IPA and verify assets
+        run: |
+          set -euo pipefail
+          gh release upload zip "$RUNNER_TEMP/$GAME_ARCHIVE" --clobber
+          gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
+          gh release view zip --json assets | jq -e --arg n "$GAME_ARCHIVE" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
+          gh release view ipa --json assets | jq -e --arg n "$GAME_SLUG.ipa" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
