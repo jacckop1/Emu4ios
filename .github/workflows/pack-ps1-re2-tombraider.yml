@@ -1,4 +1,4 @@
-name: Kira PS1 - Resident Evil 2 Disc 1 and Tomb Raider
+name: Kira PS1 - Resident Evil 2 and Tomb Raider
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
           - name: 'Resident Evil 2'
             asset: 'Resident.Evil.2.Europe.Disc.1.zip'
             slug: 'residentevil2'
-            output: 'residentevil2-disc1.ipa'
+            output: 'residentevil2.ipa'
             bundle: 'com.ikiraplus-ps1.residentevil2'
           - name: 'Tomb Raider'
             asset: 'Tomb.Raider.USA.zip'
