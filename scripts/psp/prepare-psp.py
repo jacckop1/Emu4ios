@@ -248,6 +248,27 @@ replace(p,"    /// `scale` shrinks labels and borders for small previews (1 = re
 
     /// `scale` shrinks labels and borders for small previews (1 = real size).''',1)
 
+
+# PSP-only live layout editor. Copy the source only into the isolated build checkout.
+shutil.copyfile("scripts/psp/PSPControlEditor.swift","App/Sources/Views/PSPControlEditor.swift")
+p="App/Sources/Theme/ControllerSkin.swift"
+replace(p,"    var dpadDiagonals: Bool = true","    var dpadDiagonals: Bool = true\n    var pspDirection: UInt32? = nil",1)
+p="App/Sources/Controller/ControllerOverlayView.swift"
+replace(p,"if let current, current.input.isDirectional, began == false {","if let current, current.input.isDirectional, current.pspDirection == nil, began == false {",1)
+replace(p,"let mask = dpadMask(for: target, at: point)","let mask = target.pspDirection ?? dpadMask(for: target, at: point)",1)
+replace(p,"            if let overlayStyle {\n                ButtonRenderer.drawPSXOverlay","            if let overlayStyle, spec.pspDirection != nil {\n                ButtonRenderer.drawPSPDetachedDirection(spec, in: frame(of: spec), pressedMask: pressed[spec.id], style: overlayStyle, context: ctx)\n            } else if let overlayStyle {\n                ButtonRenderer.drawPSXOverlay",1)
+p="App/Sources/Views/GameView.swift"
+replace(p,"    @State private var editingLayout = false","    @State private var editingLayout = false\n    @ObservedObject private var pspLayouts = PSPControlLayouts.shared",1)
+replace(p,"let layout = skin.layout(landscape: isLandscape)","let originalLayout = skin.layout(landscape: isLandscape)\n            let layout = isLandscape ? pspLayouts.layout(for: overlayStyle, base: originalLayout) : originalLayout",1)
+p="App/Sources/Views/PauseMenuView.swift"
+replace(p,"    @State private var saveFailure = false","    @State private var saveFailure = false\n    @State private var editingPSPControls = false\n    @ObservedObject private var pspLayouts = PSPControlLayouts.shared",1)
+replace(p,"ForEach(PSXOverlayStyle.allCases) { option in","ForEach(PSPControlLayouts.styles) { option in",1)
+replace(p,"ControllerOverlay(layout: selectedPreview.landscape, skin: selectedPreview,","ControllerOverlay(layout: pspLayouts.layout(for: overlayStyle, base: selectedPreview.landscape), skin: selectedPreview,",1)
+replace(p,"                        ZStack {\n                            LinearGradient(colors:","                        HStack(spacing: 12) {\n                        ZStack {\n                            LinearGradient(colors:",1)
+replace(p,"                        .frame(maxWidth: .infinity)\n                        Text(overlayStyle.description)","                        .frame(maxWidth: .infinity)\n                        Button { editingPSPControls = true } label: {\n                            Label(\"Edit\", systemImage: \"slider.horizontal.3\").font(.subheadline.weight(.semibold))\n                        }\n                        .buttonStyle(.borderedProminent)\n                        }\n                        Text(overlayStyle.description)",1)
+replace(p,"                        session.isMenuOpen = false\n                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onEditLayout() }","                        editingPSPControls = true",1)
+replace(p,"            .navigationTitle(session.game.title)","            .fullScreenCover(isPresented: $editingPSPControls) {\n                PSPControlEditor(style: overlayStyle, opacity: overlayOpacity)\n            }\n            .navigationTitle(session.game.title)",1)
+
 # Build device slice only: the released IPA is never used on a simulator.
 p="scripts/build-core.sh"
 replace(p,"  build_cmake sim iphonesimulator\n","",1)
