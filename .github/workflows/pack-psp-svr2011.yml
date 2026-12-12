@@ -1,0 +1,61 @@
+name: Kira PSP Lite - WWE SmackDown vs Raw 2011
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-psp-svr2011.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: psp-pack-svr2011
+  cancel-in-progress: false
+jobs:
+  package:
+    name: WWE SmackDown vs Raw 2011
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: 'WWE SmackDown vs Raw 2011'
+      GAME_ASSET: 'WWE.SmackDown.vs.Raw.2011.Europe.zip'
+      SLUG: 'wwesmackdownvsraw2011'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download latest PSP base with customizable controls
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          unzip -tq base/KiraPSP-Base.ipa
+      - name: Download and verify game archive
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh release download zip --repo "$GITHUB_REPOSITORY" --pattern "$GAME_ASSET" --output "$RUNNER_TEMP/game.archive" --clobber; then break; fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/game.archive"
+          expected="$(gh release view zip --json assets | jq -r --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
+          test -n "$expected"
+          test "$(stat -c %s "$RUNNER_TEMP/game.archive")" = "$expected"
+          unzip -tq "$RUNNER_TEMP/game.archive"
+      - name: Package and verify IPA and Bundle ID
+        run: |
+          set -euo pipefail
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.archive" "dist/psp-$SLUG.ipa" --name "$GAME_NAME"
+          unzip -tq "dist/psp-$SLUG.ipa"
+          python3 - <<'PY'
+          import plistlib,zipfile
+          with zipfile.ZipFile("dist/psp-wwesmackdownvsraw2011.ipa") as z:
+              info=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              assert len(info)==1
+              bundle=plistlib.loads(z.read(info[0]))['CFBundleIdentifier']
+              assert bundle == "com.ikiraplus-psp.wwesmackdownvsraw2011",bundle
+              print("Verified Bundle ID:",bundle)
+          PY
+      - name: Publish and verify actual IPA release asset
+        run: |
+          set -euo pipefail
+          gh release upload ipa "dist/psp-$SLUG.ipa" --clobber
+          gh release view ipa --json assets | jq -e --arg name "psp-$SLUG.ipa" '.assets[] | select(.name==$name and .size>0) | {name,size,url,updatedAt}'
