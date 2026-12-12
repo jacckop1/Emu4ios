@@ -1,0 +1,103 @@
+name: Kira PS1 - Dragon Ball GT and Need for Speed III
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pack-ps1-dragonball-nfs3.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ps1-dragonball-nfs3
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }} (PS1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - name: 'Dragon Ball GT: Final Bout'
+            slug: dragonballgtfinalbout
+            bundle: com.ikiraplus-ps1.dragonballgtfinalbout
+            archive: Dragon.Ball.GT.Final.Bout.Europe.zip
+            url: 'https://downloads.romspedia.com/roms/Dragon%20Ball%20GT%20-Final_Bout_%28E%29_%5BSLES-03735%5D.7z'
+          - name: 'Need for Speed III: Hot Pursuit'
+            slug: needforspeediiihotpursuit
+            bundle: com.ikiraplus-ps1.needforspeediiihotpursuit
+            archive: Need.for.Speed.III.Hot.Pursuit.Europe.zip
+            url: 'https://downloads.romspedia.com/roms/Need%20for%20Speed%20III%20-%20Hot%20Pursuit%20%28E%29%20%5BSLES-01154%5D.7z'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_SLUG: ${{ matrix.game.slug }}
+      GAME_URL: ${{ matrix.game.url }}
+      GAME_ARCHIVE: ${{ matrix.game.archive }}
+      EXPECTED_BUNDLE: ${{ matrix.game.bundle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download latest reusable PS1 base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          unzip -tq base/KiraPSX-Base.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              assert int(plistlib.loads(z.read(p[0]))["CFBundleVersion"]) >= 5
+          PY
+      - name: Download authorized game archive
+        run: |
+          set -euo pipefail
+          curl --fail --location --globoff --retry 3 --retry-delay 3 --connect-timeout 30 --max-time 1800 --proto '=https' --proto-redir '=https' --max-filesize 1073741824 "$GAME_URL" -o "$RUNNER_TEMP/game.7z"
+          test -s "$RUNNER_TEMP/game.7z"
+          python3 -m pip install --disable-pip-version-check py7zr
+          python3 -c 'import os,py7zr; assert py7zr.is_7zfile(os.path.join(os.environ["RUNNER_TEMP"],"game.7z")), "Not a 7z archive"'
+          sha256sum "$RUNNER_TEMP/game.7z"
+      - name: Normalize and validate PS1 disc ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import importlib.util, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          spec = importlib.util.spec_from_file_location("psx", "scripts/package-psx.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          stage = root / "disc"
+          mod.stage_archive(root / "game.7z", stage)
+          archive = root / os.environ["GAME_ARCHIVE"]
+          with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=1,allowZip64=True) as z:
+              for p in sorted(stage.iterdir()):
+                  if p.name != "pack-id.txt":
+                      z.write(p,p.name)
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              assert z.namelist()
+              print(z.namelist())
+          PY
+      - name: Merge disc with PS1 base and validate IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/$GAME_ARCHIVE" "dist/$GAME_SLUG.ipa" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile("dist/"+os.environ["GAME_SLUG"]+".ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              info=plistlib.loads(z.read(p[0]))
+              assert info["CFBundleIdentifier"]==os.environ["EXPECTED_BUNDLE"],info
+              assert info["CFBundleDisplayName"]==os.environ["GAME_NAME"]
+              assert any("/BundledPSX/" in n and n.lower().endswith((".cue",".bin",".chd",".iso",".img",".pbp",".ccd",".m3u")) for n in z.namelist())
+              print("Verified",info["CFBundleIdentifier"])
+          PY
+      - name: Upload disc ZIP and IPA and verify assets
+        run: |
+          set -euo pipefail
+          gh release upload zip "$RUNNER_TEMP/$GAME_ARCHIVE" --clobber
+          gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
+          gh release view zip --json assets | jq -e --arg n "$GAME_ARCHIVE" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
+          gh release view ipa --json assets | jq -e --arg n "$GAME_SLUG.ipa" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
