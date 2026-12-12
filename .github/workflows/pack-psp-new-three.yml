@@ -1,0 +1,65 @@
+name: Kira PSP Lite - Crash Titans, Mortal Kombat and PES 6
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-psp-new-three.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: psp-pack-new-three
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - name: 'Crash of the Titans'
+            asset: 'Crash.of.the.Titans.Europe.zip'
+            slug: 'crashofthetitans'
+          - name: 'Mortal Kombat - Unchained'
+            asset: 'Mortal.Kombat.-.Unchained.Europe.EnFrDeEsIt.zip'
+            slug: 'mortalkombatunchained'
+          - name: 'Pro Evolution Soccer 6'
+            asset: 'Pro.Evolution.Soccer.6.Europe.EnFrDeEsIt.zip'
+            slug: 'proevolutionsoccer6'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_ASSET: ${{ matrix.game.asset }}
+      SLUG: ${{ matrix.game.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download current PSP base with customizable controls
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          unzip -tq base/KiraPSP-Base.ipa
+      - name: Download and verify game ZIP from release
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh release download zip --repo "$GITHUB_REPOSITORY" --pattern "$GAME_ASSET" --output "$RUNNER_TEMP/game.archive" --clobber; then break; fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/game.archive"
+          expected="$(gh release view zip --json assets | jq --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
+          test -n "$expected"
+          test "$(stat -c %s "$RUNNER_TEMP/game.archive")" = "$expected"
+          unzip -tq "$RUNNER_TEMP/game.archive"
+      - name: Package and verify iOS IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.archive" "dist/psp-$SLUG.ipa" --name "$GAME_NAME"
+          unzip -tq "dist/psp-$SLUG.ipa"
+      - name: Upload game to IPA release
+        run: |
+          set -euo pipefail
+          gh release upload ipa "dist/psp-$SLUG.ipa" --clobber
+          gh release view ipa --json assets | jq -e --arg name "psp-$SLUG.ipa" '.assets[] | select(.name==$name and .size>0) | {name,size,url,updatedAt}'
