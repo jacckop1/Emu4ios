@@ -41,7 +41,23 @@ jobs:
           test -s "$RUNNER_TEMP/game.zip"
           expected="$(gh release view zip --json assets | jq -er --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
           test "$(stat -c %s "$RUNNER_TEMP/game.zip")" = "$expected"
-          unzip -tq "$RUNNER_TEMP/game.zip"
+          file "$RUNNER_TEMP/game.zip"
+          if unzip -tq "$RUNNER_TEMP/game.zip"; then
+            echo "Valid ZIP"
+          else
+            mkdir -p "$RUNNER_TEMP/extracted"
+            7z t "$RUNNER_TEMP/game.zip"
+            7z x -y "-o$RUNNER_TEMP/extracted" "$RUNNER_TEMP/game.zip"
+            python3 - <<'PY'
+          import os,pathlib,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          files=[p for p in (root/"extracted").rglob("*") if p.is_file() and not p.is_symlink() and p.suffix.lower() in (".iso",".cso")]
+          assert len(files)==1, files
+          with zipfile.ZipFile(root/"normalized.zip","w",compression=zipfile.ZIP_STORED) as z:
+              z.write(files[0],files[0].name)
+          PY
+            mv "$RUNNER_TEMP/normalized.zip" "$RUNNER_TEMP/game.zip"
+          fi
       - name: Package and validate PSP IPA and Bundle ID
         run: |
           set -euo pipefail
