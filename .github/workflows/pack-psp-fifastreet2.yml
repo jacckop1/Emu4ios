@@ -21,11 +21,11 @@ jobs:
       GAME_NAME: 'FIFA Street 2'
     steps:
       - uses: actions/checkout@v4
-      - name: Wait for PPSSPP Glass controller base
+      - name: Wait for PSP customizable controller base
         run: |
           set -euo pipefail
-          run="repos/$GITHUB_REPOSITORY/actions/runs/48861413174"
-          test "$(gh api "$run" --jq .head_sha)" = "25d733c0d9a2c2fc7eeae8cbc8a64da731bb20e5"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/48931732588"
+          test "$(gh api "$run" --jq .head_sha)" = "eac004241ff98f67f17c41c84b8e990f137343d3"
           for attempt in $(seq 1 240); do
             status="$(gh api "$run" --jq .status)"
             if [[ "$status" == completed ]]; then
