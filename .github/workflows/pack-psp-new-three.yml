@@ -1,4 +1,4 @@
-name: Kira PSP Lite - Crash Titans, Mortal Kombat and PES 6
+name: Kira PSP Lite - Four Games incl FIFA 14
 on:
   push:
     branches: [main]
@@ -28,6 +28,9 @@ jobs:
           - name: 'Pro Evolution Soccer 6'
             asset: 'Pro.Evolution.Soccer.6.Europe.EnFrDeEsIt.zip'
             slug: 'proevolutionsoccer6'
+          - name: 'FIFA 14'
+            asset: 'FIFA.14.Europe.zip'
+            slug: 'fifa14'
     env:
       GH_TOKEN: ${{ github.token }}
       GAME_NAME: ${{ matrix.game.name }}
