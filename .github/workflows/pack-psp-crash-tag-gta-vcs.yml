@@ -1,0 +1,87 @@
+name: Kira PSP - Crash Tag Team Racing and GTA Vice City Stories
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pack-psp-crash-tag-gta-vcs.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: psp-crash-tag-gta-vcs
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - name: 'Crash Tag Team Racing'
+            asset: 'Crash.Tag.Team.Racing.zip'
+            slug: 'crashtagteamracing'
+          - name: 'Grand Theft Auto Vice City Stories'
+            asset: 'Grand.Theft.Auto.-.Vice.City.Stories.USA.zip'
+            slug: 'gtavicecitystories'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_ASSET: ${{ matrix.game.asset }}
+      SLUG: ${{ matrix.game.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download current PSP emulator base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
+          unzip -tq base/KiraPSP-Base.ipa
+      - name: Download and verify original game archive
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if gh release download zip --pattern "$GAME_ASSET" --output "$RUNNER_TEMP/game.archive" --clobber; then break; fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/game.archive"
+          expected="$(gh release view zip --json assets | jq -er --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
+          test "$(stat -c %s "$RUNNER_TEMP/game.archive")" = "$expected"
+          file "$RUNNER_TEMP/game.archive"
+          if ! unzip -tq "$RUNNER_TEMP/game.archive"; then
+            mkdir -p "$RUNNER_TEMP/extracted"
+            7z t "$RUNNER_TEMP/game.archive"
+            7z x -y "-o$RUNNER_TEMP/extracted" "$RUNNER_TEMP/game.archive"
+            python3 - <<'PY'
+          import os,pathlib,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          files=[p for p in (root/"extracted").rglob("*") if p.is_file() and not p.is_symlink() and p.suffix.lower() in (".iso",".cso")]
+          assert len(files)==1, files
+          with zipfile.ZipFile(root/"normalized.zip","w",compression=zipfile.ZIP_STORED) as z:
+              z.write(files[0],files[0].name)
+          PY
+            mv "$RUNNER_TEMP/normalized.zip" "$RUNNER_TEMP/game.archive"
+          fi
+      - name: Package and verify unique IPA
+        run: |
+          set -euo pipefail
+          python3 scripts/psp/package-psp.py base/KiraPSP-Base.ipa "$RUNNER_TEMP/game.archive" "dist/psp-$SLUG.ipa" --name "$GAME_NAME"
+          unzip -tq "dist/psp-$SLUG.ipa"
+          python3 - <<'PY'
+          import os,plistlib,zipfile
+          path="dist/psp-"+os.environ["SLUG"]+".ipa"
+          with zipfile.ZipFile(path) as z:
+              infos=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              assert len(infos)==1
+              info=plistlib.loads(z.read(infos[0]))
+              expected="com.ikiraplus-psp."+os.environ["SLUG"]
+              assert info["CFBundleIdentifier"]==expected,info["CFBundleIdentifier"]
+              assert any("/BundledPSP/" in n and n.lower().endswith((".iso",".cso")) for n in z.namelist())
+              print("Verified bundle:",expected)
+          PY
+      - name: Publish and verify release IPA
+        run: |
+          set -euo pipefail
+          gh release upload ipa "dist/psp-$SLUG.ipa" --clobber
+          gh release view ipa --json assets | jq -e --arg name "psp-$SLUG.ipa" '.assets[]|select(.name==$name and .size>0)|{name,size,url,updatedAt}'
