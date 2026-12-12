@@ -41,7 +41,15 @@ jobs:
           [[ "$GAME_URL" == https://github.com/jacckop1/Emu4ios/releases/download/zip/* ]]
           mkdir -p base dist
           gh release download psp-base --pattern KiraPSP-Base.ipa --dir base
-          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' --max-filesize 2147483648 "$GAME_URL" -o "$RUNNER_TEMP/game.archive"
+          asset="${GAME_URL##*/}"
+          [[ "$asset" == FIFA.Street.2.USA.zip ]]
+          for attempt in 1 2 3; do
+            if gh release download zip --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$RUNNER_TEMP/game.archive" --clobber; then break; fi
+            sleep 5
+          done
+          test -s "$RUNNER_TEMP/game.archive"
+          test "$(stat -c %s "$RUNNER_TEMP/game.archive")" = "$(gh release view zip --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.name=="FIFA.Street.2.USA.zip") | .size')"
+          unzip -tq "$RUNNER_TEMP/game.archive"
       - name: Package PSP game
         run: |
           set -euo pipefail
