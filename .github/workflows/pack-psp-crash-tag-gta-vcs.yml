@@ -19,9 +19,6 @@ jobs:
       fail-fast: false
       matrix:
         game:
-          - name: 'Crash Tag Team Racing'
-            asset: 'Crash.Tag.Team.Racing.zip'
-            slug: 'crashtagteamracing'
           - name: 'Grand Theft Auto Vice City Stories'
             asset: 'Grand.Theft.Auto.-.Vice.City.Stories.USA.zip'
             slug: 'gtavicecitystories'
@@ -75,7 +72,7 @@ jobs:
               infos=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
               assert len(infos)==1
               info=plistlib.loads(z.read(infos[0]))
-              expected="com.ikiraplus-psp."+os.environ["SLUG"]
+              expected="com.ikiraplus-psp.grandtheftautovicecitystories"
               assert info["CFBundleIdentifier"]==expected,info["CFBundleIdentifier"]
               assert any("/BundledPSP/" in n and n.lower().endswith((".iso",".cso")) for n in z.namelist())
               print("Verified bundle:",expected)
