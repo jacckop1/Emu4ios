@@ -1,0 +1,193 @@
+name: Kira PS1 - Seven game batch
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pack-ps1-seven-games.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ps1-seven-games
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }} (PS1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        game:
+          - name: 'Tomb Raider 2'
+            slug: tombraider2
+            bundle: com.ikiraplus-ps1.tombraider2
+            archive: Tomb.Raider.2.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Tomb%20Raider%202%20%28U%29%20%5BSLUS-00437.7z'
+          - name: 'Tomb Raider 4: The Last Revelation'
+            slug: tombraider4thelastrevelation
+            bundle: com.ikiraplus-ps1.tombraider4thelastrevelation
+            archive: Tomb.Raider.4.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Tomb%20Raider%204%20the%20Last%20Revelation%20%28U%29%20%5BSLUS-00885%5D.7z'
+          - name: 'ISS Pro Evolution'
+            slug: issproevolution
+            bundle: com.ikiraplus-ps1.issproevolution
+            archive: ISS.Pro.Evolution.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Iss%20Pro%20Evolution%20%5BSLUS-01014%5D%20Img.rar'
+          - name: 'Tekken 2'
+            slug: tekken2
+            bundle: com.ikiraplus-ps1.tekken2
+            archive: Tekken.2.Europe.zip
+            url: 'https://downloads.romspedia.com/roms/Tekken_2_%28E%29_%5BSCES-00255%5D.rar'
+          - name: 'Mortal Kombat 3'
+            slug: mortalkombat3
+            bundle: com.ikiraplus-ps1.mortalkombat3
+            archive: Mortal.Kombat.3.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Mortal%20Kombat%203%20%28U%29%20%5BSCUS-94201%5D.rar'
+          - name: 'Destruction Derby 2'
+            slug: destructionderby2
+            bundle: com.ikiraplus-ps1.destructionderby2
+            archive: Destruction.Derby.2.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Destruction%20Derby%202%20%5BNTSC-U%5D%20%5BSCUS-94350%5D.rar'
+          - name: 'Tomb Raider 5: Chronicles'
+            slug: tombraider5chronicles
+            bundle: com.ikiraplus-ps1.tombraider5chronicles
+            archive: Tomb.Raider.5.USA.zip
+            url: 'https://downloads.romspedia.com/roms/Tomb%20Raider%205%20Chronicles%20%28U%29%20%5BSLUS-01311%5D.7z'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_SLUG: ${{ matrix.game.slug }}
+      GAME_URL: ${{ matrix.game.url }}
+      GAME_ARCHIVE: ${{ matrix.game.archive }}
+      EXPECTED_BUNDLE: ${{ matrix.game.bundle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download latest reusable PS1 base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          unzip -tq base/KiraPSX-Base.ipa
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              assert int(plistlib.loads(z.read(p[0]))["CFBundleVersion"]) >= 5
+          PY
+      - name: Download authorized archive
+        run: |
+          set -euo pipefail
+          args=(--fail --location --globoff --retry 3 --connect-timeout 30 --max-time 1800 --proto '=https' --proto-redir '=https' --max-filesize 2147483648)
+          if ! curl "${args[@]}" "$GAME_URL" -o "$RUNNER_TEMP/game.archive"; then
+            if [[ "$GAME_SLUG" == tombraider2 ]]; then
+              curl "${args[@]}" "${GAME_URL%.7z}%5D.7z" -o "$RUNNER_TEMP/game.archive"
+            else
+              exit 1
+            fi
+          fi
+          test -s "$RUNNER_TEMP/game.archive"
+          sha256sum "$RUNNER_TEMP/game.archive"
+          python3 -m pip install --disable-pip-version-check py7zr rarfile
+      - name: Extract RAR or 7z, decode ECM if needed, normalize ZIP
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os,pathlib,zipfile,py7zr,rarfile,subprocess,shutil
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          src=root/"game.archive"
+          out=root/"disc";out.mkdir()
+          with src.open("rb") as f: magic=f.read(16)
+          print("Archive signature:",magic.hex(),flush=True)
+          def check(entries):
+              total=0
+              for name,size in entries:
+                  p=pathlib.PurePosixPath(name)
+                  if p.is_absolute() or ".." in p.parts or ":" in name or "\\" in name: raise ValueError("Unsafe member: "+name)
+                  total+=size or 0
+                  print(name,size,flush=True)
+              if total<=0 or total>2*1024**3: raise ValueError("Invalid unpacked size")
+          if zipfile.is_zipfile(src):
+              with zipfile.ZipFile(src) as z:
+                  check((i.filename,i.file_size) for i in z.infolist())
+                  z.extractall(out)
+          elif py7zr.is_7zfile(src):
+              with py7zr.SevenZipFile(src) as z:
+                  check((i.filename,i.uncompressed) for i in z.list())
+                  if any(getattr(i,"is_symlink",False) for i in z.list()): raise ValueError("Archive symlink")
+                  z.extractall(path=out)
+          elif rarfile.is_rarfile(src):
+              with rarfile.RarFile(src) as z:
+                  entries=z.infolist()
+                  check((i.filename,i.file_size) for i in entries)
+                  if any(i.is_symlink() for i in entries): raise ValueError("Archive symlink")
+              subprocess.run(["sudo","apt-get","update","-qq"],check=True)
+              subprocess.run(["sudo","apt-get","install","-y","unrar"],check=True)
+              archive=root/"game.rar";src.rename(archive)
+              subprocess.run(["unrar","x","-idq","-o+","-p-",str(archive),str(out)+"/"],check=True)
+          else:
+              raise ValueError("Unsupported archive: "+magic.hex())
+          for p in out.rglob("*"):
+              if p.is_symlink(): raise ValueError("Extracted symlink")
+          PY
+          if find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print -quit | grep -q .; then
+            curl --fail --location --retry 3 https://raw.githubusercontent.com/qeedquan/ecm/a8ec4e6dbdec53c24467f1eaef204c801c3cfb83/unecm.c -o "$RUNNER_TEMP/unecm.c"
+            gcc -O3 -o "$RUNNER_TEMP/unecm" "$RUNNER_TEMP/unecm.c"
+            while IFS= read -r -d '' file; do
+              (ulimit -f 2097152; "$RUNNER_TEMP/unecm" "$file" "${file%.*}")
+              test -s "${file%.*}"
+              rm -- "$file"
+            done < <(find "$RUNNER_TEMP/disc" -type f -iname '*.ecm' -print0)
+          fi
+          python3 - <<'PY'
+          import os,pathlib,re,zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          disc=root/"disc"
+          allowed={".cue",".bin",".chd",".iso",".img",".pbp",".m3u",".ccd",".sub",".exe"}
+          total=0
+          cues=sorted(disc.rglob("*.cue"),key=lambda p:p.as_posix().casefold())
+          sheets=cues or sorted(disc.rglob("*.ccd"),key=lambda p:p.as_posix().casefold())
+          if not sheets:
+              sheets=sorted([p for p in disc.rglob("*") if p.suffix.lower() in {".chd",".pbp",".iso",".img"}],key=lambda p:p.as_posix().casefold())
+          if len(sheets)>1 and not list(disc.rglob("*.m3u")):
+              (disc/(os.environ["GAME_NAME"]+".m3u")).write_text("\n".join(p.name for p in sheets)+"\n",encoding="utf-8")
+              print("Multi-disc playlist:",[p.name for p in sheets])
+          with zipfile.ZipFile(root/os.environ["GAME_ARCHIVE"],"w",compression=zipfile.ZIP_STORED,allowZip64=True) as z:
+              for p in disc.rglob("*"):
+                  if p.is_symlink(): raise ValueError("Symlink")
+                  if not p.is_file() or p.suffix.lower() not in allowed: continue
+                  if p.suffix.lower()==".cue":
+                      data=p.read_text(encoding="utf-8-sig")
+                      data=re.sub(r'(?im)^(\s*FILE\s+"[^"\r\n]+)\.ecm(")',r'\1\2',data)
+                      p.write_text(data,encoding="utf-8")
+                  total+=p.stat().st_size
+                  if total>2*1024**3: raise ValueError("Disc exceeds limit")
+                  z.write(p,p.relative_to(disc).as_posix())
+                  print(p.name,p.stat().st_size)
+          assert total>0,"No disc files"
+          PY
+          unzip -tq "$RUNNER_TEMP/$GAME_ARCHIVE"
+      - name: Merge disc with PS1 base and validate IPA
+        run: |
+          set -euo pipefail
+          sed 's/^LIMIT=1024\*\*3$/LIMIT=2*1024**3/' scripts/package-psx.py > "$RUNNER_TEMP/package-batch.py"
+          python3 "$RUNNER_TEMP/package-batch.py" base/KiraPSX-Base.ipa "$RUNNER_TEMP/$GAME_ARCHIVE" "dist/$GAME_SLUG.ipa" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          with zipfile.ZipFile("dist/"+os.environ["GAME_SLUG"]+".ipa") as z:
+              p = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/")==2 and n.endswith(".app/Info.plist")]
+              assert len(p)==1
+              info=plistlib.loads(z.read(p[0]))
+              assert info["CFBundleIdentifier"]==os.environ["EXPECTED_BUNDLE"],info
+              assert info["CFBundleDisplayName"]==os.environ["GAME_NAME"]
+              assert any("/BundledPSX/" in n and n.lower().endswith((".cue",".bin",".chd",".iso",".img",".pbp",".ccd",".m3u")) for n in z.namelist())
+              print("Verified",info["CFBundleIdentifier"])
+          PY
+      - name: Upload disc ZIP and IPA and verify assets
+        run: |
+          set -euo pipefail
+          gh release upload zip "$RUNNER_TEMP/$GAME_ARCHIVE" --clobber
+          gh release upload ipa "dist/$GAME_SLUG.ipa" --clobber
+          gh release view zip --json assets | jq -e --arg n "$GAME_ARCHIVE" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
+          gh release view ipa --json assets | jq -e --arg n "$GAME_SLUG.ipa" '.assets[]|select(.name==$n and .size>0)|{name,size,url}'
