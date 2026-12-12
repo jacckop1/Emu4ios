@@ -1,0 +1,83 @@
+name: Kira PS1 - Resident Evil 2 Disc 1 and Tomb Raider
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pack-ps1-re2-tombraider.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ps1-re2-tombraider
+  cancel-in-progress: false
+jobs:
+  package:
+    name: ${{ matrix.game.name }} (PS1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        game:
+          - name: 'Resident Evil 2'
+            asset: 'Resident.Evil.2.Europe.Disc.1.zip'
+            slug: 'residentevil2'
+            output: 'residentevil2-disc1.ipa'
+            bundle: 'com.ikiraplus-ps1.residentevil2'
+          - name: 'Tomb Raider'
+            asset: 'Tomb.Raider.USA.zip'
+            slug: 'tombraider'
+            output: 'tombraider.ipa'
+            bundle: 'com.ikiraplus-ps1.tombraider'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GAME_ASSET: ${{ matrix.game.asset }}
+      GAME_NAME: ${{ matrix.game.name }}
+      GAME_SLUG: ${{ matrix.game.slug }}
+      OUTPUT: ${{ matrix.game.output }}
+      EXPECTED_BUNDLE: ${{ matrix.game.bundle }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and inspect latest PS1 base
+        run: |
+          set -euo pipefail
+          mkdir -p base dist
+          gh release download psx-base --pattern KiraPSX-Base.ipa --dir base
+          unzip -tq base/KiraPSX-Base.ipa
+          python3 - <<'PY'
+          import plistlib,zipfile
+          with zipfile.ZipFile("base/KiraPSX-Base.ipa") as z:
+              files=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              assert len(files)==1
+              info=plistlib.loads(z.read(files[0]))
+              assert int(info["CFBundleVersion"])>=5, "PS1 base too old"
+              print("PS1 base build:",info["CFBundleVersion"])
+          PY
+      - name: Download and verify PS1 disc archive
+        run: |
+          set -euo pipefail
+          gh release download zip --pattern "$GAME_ASSET" --output "$RUNNER_TEMP/game.zip"
+          test -s "$RUNNER_TEMP/game.zip"
+          expected="$(gh release view zip --json assets | jq -er --arg name "$GAME_ASSET" '.assets[] | select(.name==$name) | .size')"
+          test "$(stat -c %s "$RUNNER_TEMP/game.zip")" = "$expected"
+          unzip -tq "$RUNNER_TEMP/game.zip"
+      - name: Package and validate PS1 IPA and Bundle ID
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check py7zr
+          python3 scripts/package-psx.py base/KiraPSX-Base.ipa "$RUNNER_TEMP/game.zip" "dist/$OUTPUT" --name "$GAME_NAME" --slug "$GAME_SLUG"
+          unzip -tq "dist/$OUTPUT"
+          python3 - <<'PY'
+          import os,plistlib,zipfile
+          with zipfile.ZipFile("dist/"+os.environ["OUTPUT"]) as z:
+              infos=[n for n in z.namelist() if n.startswith("Payload/") and n.endswith(".app/Info.plist")]
+              assert len(infos)==1
+              info=plistlib.loads(z.read(infos[0]))
+              assert info["CFBundleIdentifier"]==os.environ["EXPECTED_BUNDLE"],info["CFBundleIdentifier"]
+              assert any("/BundledPSX/" in n and n.lower().endswith((".cue",".bin",".chd",".iso",".img",".pbp",".ccd",".m3u")) for n in z.namelist()), "Missing PS1 disc"
+              print("Verified PS1 bundle:",info["CFBundleIdentifier"])
+          PY
+      - name: Upload to IPA release and verify
+        run: |
+          set -euo pipefail
+          gh release upload ipa "dist/$OUTPUT" --clobber
+          gh release view ipa --json assets | jq -e --arg n "$OUTPUT" '.assets[]|select(.name==$n and .size>0)|{name,size,url,updatedAt}'
